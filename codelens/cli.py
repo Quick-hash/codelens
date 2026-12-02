@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from dataclasses import replace
 import json
 import sys
 from pathlib import Path
@@ -29,6 +30,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("source", nargs="?", default=".", help="Repository path or GitHub URL to preload")
     p_serve.add_argument("--host", default=None, help="Bind host (default from env or 127.0.0.1)")
     p_serve.add_argument("--port", type=int, default=None, help="Bind port (default from env or 8000)")
+    p_serve.add_argument(
+        "--allowed-root",
+        default=None,
+        help="Optional directory boundary restricting local repo loads via Web UI",
+    )
 
     p_index = sub.add_parser("index", help="Index a repository and print architecture stats")
     p_index.add_argument("source", nargs="?", default=".", help="Local directory or GitHub URL")
@@ -69,7 +75,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "serve":
         host = args.host or settings.host
         port = args.port or settings.port
-        app = create_app(default_repo=args.source, settings=settings)
+        allowed_root = Path(args.allowed_root).expanduser().resolve() if args.allowed_root else settings.allowed_root
+        runtime_settings = replace(settings, host=host, port=port, allowed_root=allowed_root)
+        app = create_app(default_repo=args.source, settings=runtime_settings, allowed_root=allowed_root)
         uvicorn.run(app, host=host, port=port, log_level="info")
         return 0
 

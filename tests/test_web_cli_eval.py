@@ -101,6 +101,47 @@ def test_web_allowed_root_blocks_external_paths(tmp_path):
     rel_app = create_app(default_repo="codelens", settings=_offline_settings())
     assert rel_app.state.codelens.workspace.summary.name == "codelens"
 
+    # Local loopback without allowed_root allows loading any local directory
+    local_app = create_app(default_repo=str(allowed), settings=_offline_settings(host="127.0.0.1"))
+    local_client = TestClient(local_app)
+    assert local_client.post("/api/repos/load", json={"source": str(outside)}).status_code == 200
+
+    # Non-loopback host (e.g. 0.0.0.0) without explicit allowed_root confines loads to default_repo
+    net_app = create_app(default_repo=str(allowed), settings=_offline_settings(host="0.0.0.0"))
+    net_client = TestClient(net_app)
+    assert net_client.post("/api/repos/load", json={"source": str(outside)}).status_code == 403
+
+
+def test_offline_overview_question_and_runtime_config():
+    app = create_app(default_repo=REPO_ROOT, settings=_offline_settings())
+    client = TestClient(app)
+
+    r_overview = client.post("/api/ask", json={"question": "这个项目是干什么的？", "top_k": 5})
+    assert r_overview.status_code == 200
+    ans = r_overview.json()
+    assert "项目简介" in ans["answer"]
+    assert "CodeLens" in ans["answer"]
+    assert ans["citation_accuracy"] == 1.0
+    assert any(c["file_path"] == "README_CN.md" for c in ans["citations"])
+    assert ans["steps"][0]["tool_name"] == "get_repo_overview"
+
+    # Runtime API config update
+    r_cfg = client.post(
+        "/api/config",
+        json={"api_key": "sk-demo", "base_url": "https://api.deepseek.com/v1", "model": "deepseek-chat"},
+    )
+    assert r_cfg.status_code == 200
+    assert r_cfg.json()["llm_enabled"] is True
+    assert r_cfg.json()["model"] == "deepseek-chat"
+
+    # Clearing api_key switches cleanly back to offline mode
+    r_off = client.post(
+        "/api/config",
+        json={"api_key": "", "base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini"},
+    )
+    assert r_off.status_code == 200
+    assert r_off.json()["llm_enabled"] is False
+
 
 def test_snapshot_bound_citations_across_repo_switch(tmp_path):
     repo_a = tmp_path / "repo_a"

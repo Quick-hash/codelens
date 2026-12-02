@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections import OrderedDict
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -15,12 +16,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from codelens import __version__
+from codelens.agent.llm_client import LLMClient
 from codelens.config import Settings, load_settings
 from codelens.ingestion.repo_loader import is_github_url
 from codelens.workspace import CodeLensWorkspace
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_SNAPSHOTS = 5
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 RetrievalMode = Literal["bm25", "vector", "hybrid", "hybrid_graph"]
 
@@ -43,11 +46,17 @@ class AskRequest(BaseModel):
     repo_id: str | None = None
 
 
+class ConfigUpdateRequest(BaseModel):
+    api_key: str = ""
+    base_url: str = "https://api.openai.com/v1"
+    model: str = "gpt-4o-mini"
+
+
 class _AppState:
     def __init__(
         self,
         settings: Settings,
-        allowed_root: Path,
+        allowed_root: Path | None,
         workspace: CodeLensWorkspace | None = None,
     ):
         self.settings = settings
@@ -69,6 +78,20 @@ class _AppState:
         while len(self.snapshots) > MAX_SNAPSHOTS:
             self.snapshots.popitem(last=False)
         self.workspace = ws
+
+    def update_llm_settings(self, api_key: str, base_url: str, model: str) -> None:
+        clean_base = (base_url.strip() or "https://api.openai.com/v1").rstrip("/")
+        clean_model = model.strip() or "gpt-4o-mini"
+        self.settings = replace(
+            self.settings,
+            api_key=api_key.strip(),
+            base_url=clean_base,
+            model=clean_model,
+        )
+        new_llm = LLMClient(self.settings)
+        for ws in self.snapshots.values():
+            ws.agent.settings = self.settings
+            ws.agent.llm = new_llm
 
 
 def _serialize_workspace(ws: CodeLensWorkspace) -> dict[str, Any]:
@@ -94,23 +117,26 @@ def _require_workspace(state: _AppState, repo_id: str | None = None) -> CodeLens
     return state.workspace
 
 
-def _validate_web_source(source: str, allowed_root: Path) -> str:
-    """Restrict local Web API repository loads to the configured allowed_root."""
+def _validate_web_source(source: str, allowed_root: Path | None) -> str:
+    """Validate Web API repository sources and enforce allowed_root when configured."""
     cleaned = source.strip()
     if is_github_url(cleaned):
         return cleaned
     if "://" in cleaned or not cleaned:
         raise HTTPException(
             status_code=400,
-            detail="Expected a local directory inside the allowed root or an HTTPS GitHub URL.",
+            detail="Expected a local directory path or an HTTPS GitHub URL.",
         )
     candidate = Path(cleaned).expanduser()
-    resolved = (allowed_root / candidate).resolve() if not candidate.is_absolute() else candidate.resolve()
-    if not resolved.is_relative_to(allowed_root):
-        raise HTTPException(
-            status_code=403,
-            detail=f"Access denied: local path must be within allowed root '{allowed_root}'.",
-        )
+    if allowed_root is not None:
+        resolved = (allowed_root / candidate).resolve() if not candidate.is_absolute() else candidate.resolve()
+        if not resolved.is_relative_to(allowed_root):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Access denied: local path must be within allowed root '{allowed_root}'.",
+            )
+        return str(resolved)
+    resolved = candidate.resolve() if candidate.is_absolute() else (Path.cwd() / candidate).resolve()
     return str(resolved)
 
 
@@ -121,14 +147,20 @@ def create_app(
 ) -> FastAPI:
     """Create and configure the CodeLens FastAPI application."""
     cfg = settings or load_settings()
+    effective_root: Path | None
     if allowed_root is not None:
         effective_root = Path(allowed_root).expanduser().resolve()
     elif cfg.allowed_root is not None:
         effective_root = cfg.allowed_root.expanduser().resolve()
-    elif default_repo and not is_github_url(default_repo.strip()):
-        effective_root = Path(default_repo).expanduser().resolve()
+    elif cfg.host.strip().lower() not in LOOPBACK_HOSTS:
+        # When exposed on non-loopback interfaces (e.g. 0.0.0.0), confine local reads by default.
+        if default_repo and not is_github_url(default_repo.strip()):
+            effective_root = Path(default_repo).expanduser().resolve()
+        else:
+            effective_root = Path.cwd().resolve()
     else:
-        effective_root = Path.cwd().resolve()
+        # Local personal use on 127.0.0.1/localhost: allow indexing any local directory.
+        effective_root = None
 
     initial_ws = None
     if default_repo:
@@ -163,9 +195,22 @@ def create_app(
             "version": __version__,
             "llm_enabled": state.settings.llm_enabled,
             "model": state.settings.model if state.settings.llm_enabled else "offline-grounded",
+            "base_url": state.settings.base_url,
             "repo_loaded": state.workspace is not None,
             "repo_name": state.workspace.summary.name if state.workspace else None,
             "repo_id": state.workspace.summary.repo_id if state.workspace else None,
+            "allowed_root": str(state.allowed_root) if state.allowed_root else None,
+        }
+
+    @app.post("/api/config")
+    async def update_config(payload: ConfigUpdateRequest) -> dict[str, Any]:
+        async with state.lock:
+            state.update_llm_settings(payload.api_key, payload.base_url, payload.model)
+        return {
+            "status": "ok",
+            "llm_enabled": state.settings.llm_enabled,
+            "model": state.settings.model if state.settings.llm_enabled else "offline-grounded",
+            "base_url": state.settings.base_url,
         }
 
     @app.get("/api/repo")

@@ -55,6 +55,8 @@
         badge.textContent = "Offline Grounded";
         badge.className = "badge badge-offline";
       }
+      if ($("cfg-base-url") && info.base_url) $("cfg-base-url").value = info.base_url;
+      if ($("cfg-model") && info.llm_enabled && info.model) $("cfg-model").value = info.model;
     } catch {
       // ignore
     }
@@ -95,8 +97,31 @@
 
     $("drawer-close").addEventListener("click", closeDrawer);
     $("drawer-backdrop").addEventListener("click", closeDrawer);
+    $("config-btn").addEventListener("click", () => $("config-modal").classList.remove("hidden"));
+    $("config-close").addEventListener("click", closeConfigModal);
+    $("config-backdrop").addEventListener("click", closeConfigModal);
+    document.querySelectorAll(".preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const url = btn.dataset.url || "";
+        const model = btn.dataset.model || "";
+        $("cfg-base-url").value = url || "https://api.openai.com/v1";
+        $("cfg-model").value = model || "gpt-4o-mini";
+        if (!url) $("cfg-api-key").value = "";
+      });
+    });
+    $("cfg-clear-btn").addEventListener("click", async () => {
+      $("cfg-api-key").value = "";
+      await saveApiConfig("", $("cfg-base-url").value, $("cfg-model").value);
+    });
+    $("config-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      await saveApiConfig($("cfg-api-key").value, $("cfg-base-url").value, $("cfg-model").value);
+    });
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") closeDrawer();
+      if (e.key === "Escape") {
+        closeDrawer();
+        closeConfigModal();
+      }
     });
 
     setupGraphPanZoom();
@@ -583,7 +608,11 @@
           out.push("</ul>");
           inList = false;
         }
-        if (line.trim()) out.push(line.startsWith("<h3>") || line.startsWith("@@CODEBLOCK_") ? line : `<p>${line}</p>`);
+        if (line.startsWith("&gt; ")) {
+          out.push(`<blockquote>${line.slice(5)}</blockquote>`);
+        } else if (line.trim()) {
+          out.push(line.startsWith("<h3>") || line.startsWith("@@CODEBLOCK_") ? line : `<p>${line}</p>`);
+        }
       }
     }
     if (inList) out.push("</ul>");
@@ -652,6 +681,27 @@
 
   function closeDrawer() {
     $("code-drawer").classList.add("hidden");
+  }
+
+  function closeConfigModal() {
+    $("config-modal").classList.add("hidden");
+  }
+
+  async function saveApiConfig(apiKey, baseUrl, model) {
+    try {
+      const res = await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ api_key: apiKey, base_url: baseUrl, model }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Failed to update config");
+      await refreshHealth();
+      closeConfigModal();
+      showToast(data.llm_enabled ? `Connected to ${data.model}` : "Switched to Offline Grounded mode");
+    } catch (err) {
+      showToast(err.message);
+    }
   }
 
   init();

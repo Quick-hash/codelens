@@ -44,6 +44,7 @@
           </select>
         </label>
         <span id="runtime-badge" class="badge badge-offline">Offline Grounded</span>
+        <button id="config-btn" type="button" class="btn-ghost" title="Configure OpenAI-compatible LLM API">⚙ API Config</button>
       </div>
     </header>
 
@@ -127,7 +128,7 @@
         </div>
 
         <div class="prompt-chips">
-          <button class="chip" data-q="这个仓库的核心模块和依赖架构是什么？">核心架构与依赖</button>
+          <button class="chip" data-q="这个项目是干什么的？">这个项目是干什么的？</button>
           <button class="chip" data-q="HybridRetriever 如何融合 BM25、向量检索与图谱扩展？">Hybrid + Graph 原理</button>
           <button class="chip" data-q="verify_citations 是如何校验源码行号防止幻觉的？">引用校验防幻觉</button>
           <button class="chip" data-q="How does python_parser compute cyclomatic complexity?">AST Complexity</button>
@@ -164,6 +165,45 @@
         <button id="drawer-close" class="btn-ghost">Close ✕</button>
       </div>
       <div id="drawer-code" class="code-viewer"></div>
+    </div>
+  </div>
+
+  <!-- API Config Modal -->
+  <div id="config-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="drawer-backdrop" id="config-backdrop"></div>
+    <div class="modal-card">
+      <div class="drawer-header">
+        <div>
+          <div class="drawer-title">LLM API Configuration</div>
+          <div class="drawer-meta">Connect any OpenAI-compatible API (DeepSeek / SiliconFlow / OpenAI) or leave API Key empty for Offline Mode.</div>
+        </div>
+        <button id="config-close" class="btn-ghost">Close ✕</button>
+      </div>
+      <form id="config-form" class="modal-body">
+        <div class="preset-row">
+          <span class="section-title" style="margin:0">Presets:</span>
+          <button type="button" class="chip preset-btn" data-url="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
+          <button type="button" class="chip preset-btn" data-url="https://api.siliconflow.cn/v1" data-model="Qwen/Qwen2.5-Coder-32B-Instruct">SiliconFlow</button>
+          <button type="button" class="chip preset-btn" data-url="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
+          <button type="button" class="chip preset-btn" data-url="" data-model="">Offline Mode</button>
+        </div>
+        <label class="field">
+          <span>Base URL</span>
+          <input id="cfg-base-url" type="text" placeholder="https://api.deepseek.com/v1" />
+        </label>
+        <label class="field">
+          <span>Model Name</span>
+          <input id="cfg-model" type="text" placeholder="deepseek-chat" />
+        </label>
+        <label class="field">
+          <span>API Key (stored in memory only, leave blank for offline mode)</span>
+          <input id="cfg-api-key" type="password" placeholder="sk-..." autocomplete="off" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" id="cfg-clear-btn" class="btn-ghost">Reset to Offline</button>
+          <button type="submit" class="btn-primary">Save &amp; Apply</button>
+        </div>
+      </form>
     </div>
   </div>
 
