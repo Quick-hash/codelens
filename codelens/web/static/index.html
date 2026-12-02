@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CodeLens — AST Hybrid RAG &amp; Codebase Agent</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-3.5-3.5" />
+            <path d="M8.5 9.5L7 11l1.5 1.5M13.5 9.5L15 11l-1.5 1.5" />
+          </svg>
+        </div>
+        <div>
+          <span class="brand-name">CodeLens</span>
+          <span class="brand-sub">AST Graph + Hybrid RAG Agent</span>
+        </div>
+      </div>
+
+      <form id="load-repo-form" class="repo-bar">
+        <input
+          id="repo-input"
+          type="text"
+          placeholder="Local path (e.g. .) or https://github.com/owner/repo"
+          autocomplete="off"
+        />
+        <button id="load-btn" type="submit" class="btn-primary">Index Repo</button>
+      </form>
+
+      <div class="topbar-meta">
+        <label class="mode-picker" title="Retrieval strategy">
+          <span>Mode</span>
+          <select id="retrieval-mode">
+            <option value="hybrid_graph" selected>Hybrid + Graph</option>
+            <option value="hybrid">Hybrid (RRF)</option>
+            <option value="bm25">BM25 Only</option>
+            <option value="vector">Vector Only</option>
+          </select>
+        </label>
+        <span id="runtime-badge" class="badge badge-offline">Offline Grounded</span>
+      </div>
+    </header>
+
+    <main class="workspace-grid">
+      <!-- Left Pane: KPIs, Hubs & File Explorer -->
+      <aside class="panel panel-left">
+        <div class="panel-header">
+          <h2 id="repo-title">No Repository Loaded</h2>
+          <span id="repo-lang-pills" class="pill-row"></span>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-val" id="kpi-files">0</div>
+            <div class="kpi-label">Files</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-val" id="kpi-chunks">0</div>
+            <div class="kpi-label">AST Chunks</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-val" id="kpi-edges">0</div>
+            <div class="kpi-label">Graph Edges</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-val" id="kpi-lines">0</div>
+            <div class="kpi-label">Total Lines</div>
+          </div>
+        </div>
+
+        <section class="section-block">
+          <div class="section-title">Architecture Hubs</div>
+          <div id="hub-list" class="hub-list"></div>
+        </section>
+
+        <section class="section-block file-section">
+          <div class="section-title-row">
+            <span class="section-title">Indexed Files</span>
+            <input id="file-filter" type="text" placeholder="Filter files..." />
+          </div>
+          <div id="file-list" class="file-list"></div>
+        </section>
+      </aside>
+
+      <!-- Center Pane: Interactive Dependency Graph & Node Inspector -->
+      <section class="panel panel-center">
+        <div class="panel-header">
+          <div>
+            <h2>Dependency &amp; Complexity Graph</h2>
+            <p class="panel-hint">Click any node to inspect 1-hop dependencies and symbols; drag or scroll to explore.</p>
+          </div>
+          <div class="graph-controls">
+            <button id="zoom-in" class="btn-ghost" title="Zoom in">+</button>
+            <button id="zoom-out" class="btn-ghost" title="Zoom out">−</button>
+            <button id="zoom-reset" class="btn-ghost" title="Reset view">Reset</button>
+          </div>
+        </div>
+
+        <div id="graph-stage" class="graph-stage">
+          <svg id="graph-svg" width="100%" height="100%"></svg>
+          <div class="graph-legend">
+            <span><i class="dot dot-low"></i>Low complexity</span>
+            <span><i class="dot dot-mid"></i>Moderate</span>
+            <span><i class="dot dot-high"></i>High complexity</span>
+          </div>
+        </div>
+
+        <div id="node-inspector" class="node-inspector">
+          <div class="inspector-empty">Select a module node in the graph to view its imports, dependents, and AST symbols.</div>
+        </div>
+      </section>
+
+      <!-- Right Pane: Streaming Multi-Step Agent Q&A -->
+      <section class="panel panel-right">
+        <div class="panel-header">
+          <div>
+            <h2>Citation-Verified Code Agent</h2>
+            <p class="panel-hint">Every answer cites exact <code>[file:start-end]</code> lines you can click to inspect.</p>
+          </div>
+          <span id="citation-pill" class="badge badge-muted">Ready</span>
+        </div>
+
+        <div class="prompt-chips">
+          <button class="chip" data-q="这个仓库的核心模块和依赖架构是什么？">核心架构与依赖</button>
+          <button class="chip" data-q="HybridRetriever 如何融合 BM25、向量检索与图谱扩展？">Hybrid + Graph 原理</button>
+          <button class="chip" data-q="verify_citations 是如何校验源码行号防止幻觉的？">引用校验防幻觉</button>
+          <button class="chip" data-q="How does python_parser compute cyclomatic complexity?">AST Complexity</button>
+        </div>
+
+        <div id="chat-feed" class="chat-feed">
+          <div class="empty-chat">
+            Ask a question about the repository architecture, symbol definitions, or cross-file data flows.
+          </div>
+        </div>
+
+        <form id="ask-form" class="ask-bar">
+          <input
+            id="ask-input"
+            type="text"
+            placeholder="Ask about architecture, functions, call chains..."
+            autocomplete="off"
+          />
+          <button id="ask-btn" type="submit" class="btn-primary">Ask</button>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <!-- Slide-over Source Code Drawer -->
+  <div id="code-drawer" class="drawer hidden" role="dialog" aria-modal="true">
+    <div class="drawer-backdrop" id="drawer-backdrop"></div>
+    <div class="drawer-card">
+      <div class="drawer-header">
+        <div>
+          <div id="drawer-title" class="drawer-title">file.py</div>
+          <div id="drawer-meta" class="drawer-meta">Lines 1-50</div>
+        </div>
+        <button id="drawer-close" class="btn-ghost">Close ✕</button>
+      </div>
+      <div id="drawer-code" class="code-viewer"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
