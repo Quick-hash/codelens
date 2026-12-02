@@ -11,12 +11,13 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from codelens import __version__
 from codelens.agent.llm_client import LLMClient
+from codelens.analysis.learning import build_learning_guide, render_study_notes_markdown
 from codelens.config import Settings, load_settings
 from codelens.ingestion.repo_loader import is_github_url
 from codelens.workspace import CodeLensWorkspace
@@ -95,11 +96,16 @@ class _AppState:
 
 
 def _serialize_workspace(ws: CodeLensWorkspace) -> dict[str, Any]:
+    learning = getattr(ws, "_learning_cache", None)
+    if learning is None:
+        learning = build_learning_guide(ws.summary, ws.files, ws.chunks, ws.graph)
+        setattr(ws, "_learning_cache", learning)
     return {
         "summary": ws.summary.model_dump(),
         "graph": ws.graph.to_data().model_dump(),
         "files": ws.list_files(),
         "hubs": [node.model_dump() for node in ws.graph.get_hub_files(top_k=6)],
+        "learning": learning,
     }
 
 
@@ -272,6 +278,59 @@ def create_app(
             "total_lines": file_record.line_count,
             "lines": selected,
         }
+
+    @app.get("/api/files/symbols")
+    async def get_file_symbols(
+        file_path: str = Query(..., min_length=1),
+        repo_id: str | None = Query(None, min_length=1),
+    ) -> dict[str, Any]:
+        ws = _require_workspace(state, repo_id=repo_id)
+        file_record = ws.get_file(file_path)
+        if file_record is None:
+            raise HTTPException(status_code=404, detail=f"File not found in index: {file_path}")
+        symbols = [
+            {
+                "symbol_name": ch.symbol_name,
+                "symbol_type": ch.symbol_type,
+                "start_line": ch.start_line,
+                "end_line": ch.end_line,
+                "signature": ch.signature,
+                "docstring": ch.docstring.strip().splitlines()[0] if ch.docstring.strip() else "",
+                "complexity": ch.complexity,
+                "calls": ch.calls[:12],
+                "decorators": ch.decorators,
+            }
+            for ch in ws.chunks
+            if ch.file_path == file_record.file_path and ch.symbol_type != "module"
+        ]
+        neighbors = ws.graph.get_neighbors(file_record.file_path, hops=1)
+        return {
+            "repo_id": ws.summary.repo_id,
+            "file_path": file_record.file_path,
+            "language": file_record.language,
+            "line_count": file_record.line_count,
+            "complexity": file_record.complexity,
+            "symbols": symbols,
+            "neighbors": neighbors,
+        }
+
+    @app.get("/api/export/notes")
+    async def export_study_notes(
+        lang: str = Query("zh"),
+        repo_id: str | None = Query(None, min_length=1),
+    ) -> PlainTextResponse:
+        ws = _require_workspace(state, repo_id=repo_id)
+        guide = getattr(ws, "_learning_cache", None)
+        if guide is None:
+            guide = build_learning_guide(ws.summary, ws.files, ws.chunks, ws.graph)
+            setattr(ws, "_learning_cache", guide)
+        markdown = render_study_notes_markdown(ws.summary, guide, lang=lang)
+        safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in ws.summary.name) or "codelens"
+        return PlainTextResponse(
+            content=markdown,
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{safe_name}-study-notes.md"'},
+        )
 
     @app.post("/api/search")
     async def search_code(payload: SearchRequest) -> dict[str, Any]:

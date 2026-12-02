@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CodeLens — AST Hybrid RAG &amp; Codebase Agent</title>
+  <title>CodeLens — 本地与 GitHub 代码库深度学习工作台</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -19,7 +19,7 @@
         </div>
         <div>
           <span class="brand-name">CodeLens</span>
-          <span class="brand-sub">AST Graph + Hybrid RAG Agent</span>
+          <span class="brand-sub" data-i18n="brandSub">代码库深度学习与拆解工作台</span>
         </div>
       </div>
 
@@ -27,116 +27,194 @@
         <input
           id="repo-input"
           type="text"
-          placeholder="Local path (e.g. .) or https://github.com/owner/repo"
+          placeholder="输入本机任意项目路径（如 D:\my-app）或 GitHub 仓库链接..."
           autocomplete="off"
         />
-        <button id="load-btn" type="submit" class="btn-primary">Index Repo</button>
+        <button id="load-btn" type="submit" class="btn-primary" data-i18n="loadBtn">分析项目</button>
+        <div class="dropdown-wrap">
+          <button id="presets-btn" type="button" class="btn-ghost" data-i18n="historyPresets">历史 / 示例 ▾</button>
+          <div id="presets-menu" class="dropdown-menu hidden">
+            <div class="dropdown-section">
+              <div class="section-title" data-i18n="recentRepos">最近分析</div>
+              <div id="recent-list" class="dropdown-list"></div>
+            </div>
+            <div class="dropdown-section">
+              <div class="section-title" data-i18n="featuredDemos">精选开源示例（点击一键分析）</div>
+              <div class="dropdown-list">
+                <button type="button" class="dropdown-item demo-repo" data-src="https://github.com/Quick-hash/codelens">
+                  <span>Quick-hash/codelens</span><small>AST + Hybrid RAG</small>
+                </button>
+                <button type="button" class="dropdown-item demo-repo" data-src="https://github.com/tiangolo/typer">
+                  <span>tiangolo/typer</span><small>Python CLI 框架</small>
+                </button>
+                <button type="button" class="dropdown-item demo-repo" data-src="https://github.com/encode/httpx">
+                  <span>encode/httpx</span><small>异步 HTTP 客户端</small>
+                </button>
+                <button type="button" class="dropdown-item demo-repo" data-src="https://github.com/pallets/flask">
+                  <span>pallets/flask</span><small>经典 Web 框架</small>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       </form>
 
       <div class="topbar-meta">
         <label class="mode-picker" title="Retrieval strategy">
-          <span>Mode</span>
+          <span data-i18n="modeLabel">检索</span>
           <select id="retrieval-mode">
             <option value="hybrid_graph" selected>Hybrid + Graph</option>
             <option value="hybrid">Hybrid (RRF)</option>
-            <option value="bm25">BM25 Only</option>
-            <option value="vector">Vector Only</option>
+            <option value="bm25">BM25</option>
+            <option value="vector">Vector</option>
           </select>
         </label>
-        <span id="runtime-badge" class="badge badge-offline">Offline Grounded</span>
-        <button id="config-btn" type="button" class="btn-ghost" title="Configure OpenAI-compatible LLM API">⚙ API Config</button>
+        <button id="export-btn" type="button" class="btn-ghost" data-i18n="exportNotes">导出笔记 .md</button>
+        <button id="lang-btn" type="button" class="btn-ghost" title="Switch language">中 / EN</button>
+        <span id="runtime-badge" class="badge badge-offline">离线模式</span>
+        <button id="config-btn" type="button" class="btn-ghost" title="配置在线大模型 API">⚙ API</button>
       </div>
     </header>
 
     <main class="workspace-grid">
-      <!-- Left Pane: KPIs, Hubs & File Explorer -->
+      <!-- Left Pane: Repo Stats, Tech Stack & File Explorer -->
       <aside class="panel panel-left">
         <div class="panel-header">
-          <h2 id="repo-title">No Repository Loaded</h2>
-          <span id="repo-lang-pills" class="pill-row"></span>
+          <div style="min-width:0;">
+            <h2 id="repo-title" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">未加载项目</h2>
+            <div id="repo-lang-pills" class="pill-row" style="margin-top:5px;"></div>
+          </div>
         </div>
 
         <div class="kpi-grid">
           <div class="kpi-card">
             <div class="kpi-val" id="kpi-files">0</div>
-            <div class="kpi-label">Files</div>
+            <div class="kpi-label" data-i18n="kpiFiles">代码文件</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-val" id="kpi-chunks">0</div>
-            <div class="kpi-label">AST Chunks</div>
+            <div class="kpi-label" data-i18n="kpiChunks">AST 代码块</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-val" id="kpi-edges">0</div>
-            <div class="kpi-label">Graph Edges</div>
+            <div class="kpi-label" data-i18n="kpiEdges">模块依赖</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-val" id="kpi-lines">0</div>
-            <div class="kpi-label">Total Lines</div>
+            <div class="kpi-label" data-i18n="kpiLines">总行数</div>
           </div>
         </div>
 
         <section class="section-block">
-          <div class="section-title">Architecture Hubs</div>
-          <div id="hub-list" class="hub-list"></div>
+          <div class="section-title" data-i18n="techStackTitle">识别技术栈</div>
+          <div id="tech-stack-list" class="pill-row"></div>
         </section>
 
         <section class="section-block file-section">
           <div class="section-title-row">
-            <span class="section-title">Indexed Files</span>
-            <input id="file-filter" type="text" placeholder="Filter files..." />
+            <span class="section-title" data-i18n="filesTitle">项目文件</span>
+            <input id="file-filter" type="text" placeholder="筛选文件..." />
           </div>
           <div id="file-list" class="file-list"></div>
         </section>
       </aside>
 
-      <!-- Center Pane: Interactive Dependency Graph & Node Inspector -->
+      <!-- Center Pane: 3-Tab Project Learning Studio -->
       <section class="panel panel-center">
-        <div class="panel-header">
-          <div>
-            <h2>Dependency &amp; Complexity Graph</h2>
-            <p class="panel-hint">Click any node to inspect 1-hop dependencies and symbols; drag or scroll to explore.</p>
+        <div class="studio-tabs" role="tablist">
+          <button class="tab-btn active" data-tab="roadmap" role="tab" data-i18n="tabRoadmap">① 学习路线 &amp; 知识点</button>
+          <button class="tab-btn" data-tab="reader" role="tab" data-i18n="tabReader">② 源码精读器</button>
+          <button class="tab-btn" data-tab="layers" role="tab" data-i18n="tabLayers">③ 架构分层视图</button>
+        </div>
+
+        <!-- Tab 1: Learning Roadmap & Knowledge Points -->
+        <div id="tab-roadmap" class="tab-pane active">
+          <div class="studio-section">
+            <div class="studio-section-head">
+              <div>
+                <h3 data-i18n="roadmapTitle">推荐阅读路线（由浅入深）</h3>
+                <p class="panel-hint" data-i18n="roadmapHint">基于 AST 与模块依赖关系自动排序，点击任意文件可直达源码精读或让 AI 讲解。</p>
+              </div>
+            </div>
+            <div id="roadmap-container" class="roadmap-list"></div>
           </div>
-          <div class="graph-controls">
-            <button id="zoom-in" class="btn-ghost" title="Zoom in">+</button>
-            <button id="zoom-out" class="btn-ghost" title="Zoom out">−</button>
-            <button id="zoom-reset" class="btn-ghost" title="Reset view">Reset</button>
+
+          <div class="studio-section">
+            <div class="studio-section-head">
+              <div>
+                <h3 data-i18n="kpTitle">核心工程知识点卡片</h3>
+                <p class="panel-hint" data-i18n="kpHint">自动从源码提取的设计模式、框架用法与关键工程点，点击行号直接定位学习。</p>
+              </div>
+              <div id="kp-filters" class="filter-pills">
+                <button type="button" class="pill-filter active" data-diff="all" data-i18n="filterAll">全部</button>
+                <button type="button" class="pill-filter" data-diff="核心" data-i18n="filterCore">核心</button>
+                <button type="button" class="pill-filter" data-diff="进阶" data-i18n="filterInter">进阶</button>
+                <button type="button" class="pill-filter" data-diff="入门" data-i18n="filterBasic">入门</button>
+              </div>
+            </div>
+            <div id="kp-container" class="kp-grid"></div>
           </div>
         </div>
 
-        <div id="graph-stage" class="graph-stage">
-          <svg id="graph-svg" width="100%" height="100%"></svg>
-          <div class="graph-legend">
-            <span><i class="dot dot-low"></i>Low complexity</span>
-            <span><i class="dot dot-mid"></i>Moderate</span>
-            <span><i class="dot dot-high"></i>High complexity</span>
+        <!-- Tab 2: Embedded Source Reader & Function Explainer -->
+        <div id="tab-reader" class="tab-pane">
+          <div class="reader-toolbar">
+            <div class="reader-file-info">
+              <div id="reader-path" class="reader-path" data-i18n="readerSelectHint">请从左侧文件树或学习路线点击一个文件</div>
+              <div id="reader-meta" class="reader-meta"></div>
+            </div>
+            <div class="reader-actions">
+              <button id="btn-explain-file" type="button" class="btn-primary" disabled data-i18n="explainFileBtn">AI 讲解此文件</button>
+              <button id="btn-extract-kp" type="button" class="btn-ghost" disabled data-i18n="extractKpBtn">提取知识点</button>
+            </div>
+          </div>
+
+          <div id="reader-deps" class="reader-deps hidden"></div>
+
+          <div id="symbol-bar" class="symbol-bar hidden">
+            <span class="section-title" style="margin:0;white-space:nowrap;" data-i18n="symbolOutline">符号大纲</span>
+            <div id="symbol-list" class="symbol-list"></div>
+          </div>
+
+          <div id="reader-code" class="code-viewer">
+            <div class="empty-chat" data-i18n="readerEmpty">点击左侧文件、学习路线卡片或右侧引用徽章，源码会直接在这里高亮展开。</div>
           </div>
         </div>
 
-        <div id="node-inspector" class="node-inspector">
-          <div class="inspector-empty">Select a module node in the graph to view its imports, dependents, and AST symbols.</div>
+        <!-- Tab 3: Clean Layered Architecture View -->
+        <div id="tab-layers" class="tab-pane">
+          <div class="studio-section">
+            <div class="studio-section-head">
+              <div>
+                <h3 data-i18n="layersTitle">模块化架构分层视图</h3>
+                <p class="panel-hint" data-i18n="layersHint">按目录层级清晰列出每个模块的职责、复杂度与上下游依赖（点击依赖标签直接跳转阅读）。</p>
+              </div>
+            </div>
+            <div id="layers-container" class="layers-list"></div>
+          </div>
         </div>
       </section>
 
-      <!-- Right Pane: Streaming Multi-Step Agent Q&A -->
+      <!-- Right Pane: Streaming AI Code Tutor -->
       <section class="panel panel-right">
         <div class="panel-header">
           <div>
-            <h2>Citation-Verified Code Agent</h2>
-            <p class="panel-hint">Every answer cites exact <code>[file:start-end]</code> lines you can click to inspect.</p>
+            <h2 data-i18n="tutorTitle">AI 代码导师（带源码引用校验）</h2>
+            <p class="panel-hint" data-i18n="tutorHint">所有结论附带真实 <code>[文件:行号]</code> 引用，点击直接跳转中间源码精读。</p>
           </div>
-          <span id="citation-pill" class="badge badge-muted">Ready</span>
+          <span id="citation-pill" class="badge badge-muted">就绪</span>
         </div>
 
         <div class="prompt-chips">
           <button class="chip" data-q="这个项目是干什么的？">这个项目是干什么的？</button>
           <button class="chip" data-q="HybridRetriever 如何融合 BM25、向量检索与图谱扩展？">Hybrid + Graph 原理</button>
           <button class="chip" data-q="verify_citations 是如何校验源码行号防止幻觉的？">引用校验防幻觉</button>
-          <button class="chip" data-q="How does python_parser compute cyclomatic complexity?">AST Complexity</button>
+          <button class="chip" data-q="How does python_parser compute cyclomatic complexity?">AST 圈复杂度</button>
         </div>
 
         <div id="chat-feed" class="chat-feed">
-          <div class="empty-chat">
-            Ask a question about the repository architecture, symbol definitions, or cross-file data flows.
+          <div class="empty-chat" data-i18n="chatEmpty">
+            可以直接提问项目原理，或在左侧/中间点击任意文件与函数的「AI 讲解」按钮。
           </div>
         </div>
 
@@ -144,28 +222,13 @@
           <input
             id="ask-input"
             type="text"
-            placeholder="Ask about architecture, functions, call chains..."
+            placeholder="提问项目架构、核心函数逻辑或知识点..."
             autocomplete="off"
           />
-          <button id="ask-btn" type="submit" class="btn-primary">Ask</button>
+          <button id="ask-btn" type="submit" class="btn-primary" data-i18n="askBtn">提问</button>
         </form>
       </section>
     </main>
-  </div>
-
-  <!-- Slide-over Source Code Drawer -->
-  <div id="code-drawer" class="drawer hidden" role="dialog" aria-modal="true">
-    <div class="drawer-backdrop" id="drawer-backdrop"></div>
-    <div class="drawer-card">
-      <div class="drawer-header">
-        <div>
-          <div id="drawer-title" class="drawer-title">file.py</div>
-          <div id="drawer-meta" class="drawer-meta">Lines 1-50</div>
-        </div>
-        <button id="drawer-close" class="btn-ghost">Close ✕</button>
-      </div>
-      <div id="drawer-code" class="code-viewer"></div>
-    </div>
   </div>
 
   <!-- API Config Modal -->
@@ -174,18 +237,18 @@
     <div class="modal-card">
       <div class="drawer-header">
         <div>
-          <div class="drawer-title">LLM API Configuration</div>
-          <div class="drawer-meta">Connect any OpenAI-compatible API (DeepSeek / SiliconFlow / OpenAI) or leave API Key empty for Offline Mode.</div>
+          <div class="drawer-title" data-i18n="apiModalTitle">在线大模型 API 配置</div>
+          <div class="drawer-meta" data-i18n="apiModalSub">支持 DeepSeek / 硅基流动 / OpenAI 等任意兼容接口；留空则使用零成本离线模式。</div>
         </div>
-        <button id="config-close" class="btn-ghost">Close ✕</button>
+        <button id="config-close" class="btn-ghost">✕</button>
       </div>
       <form id="config-form" class="modal-body">
         <div class="preset-row">
-          <span class="section-title" style="margin:0">Presets:</span>
+          <span class="section-title" style="margin:0" data-i18n="presetsLabel">快捷预设：</span>
           <button type="button" class="chip preset-btn" data-url="https://api.deepseek.com/v1" data-model="deepseek-chat">DeepSeek</button>
-          <button type="button" class="chip preset-btn" data-url="https://api.siliconflow.cn/v1" data-model="Qwen/Qwen2.5-Coder-32B-Instruct">SiliconFlow</button>
+          <button type="button" class="chip preset-btn" data-url="https://api.siliconflow.cn/v1" data-model="Qwen/Qwen2.5-Coder-32B-Instruct">硅基流动</button>
           <button type="button" class="chip preset-btn" data-url="https://api.openai.com/v1" data-model="gpt-4o-mini">OpenAI</button>
-          <button type="button" class="chip preset-btn" data-url="" data-model="">Offline Mode</button>
+          <button type="button" class="chip preset-btn" data-url="" data-model="">离线模式</button>
         </div>
         <label class="field">
           <span>Base URL</span>
@@ -196,12 +259,12 @@
           <input id="cfg-model" type="text" placeholder="deepseek-chat" />
         </label>
         <label class="field">
-          <span>API Key (stored in memory only, leave blank for offline mode)</span>
+          <span data-i18n="apiKeyLabel">API Key（仅保存在当前进程内存，留空切回离线模式）</span>
           <input id="cfg-api-key" type="password" placeholder="sk-..." autocomplete="off" />
         </label>
         <div class="modal-actions">
-          <button type="button" id="cfg-clear-btn" class="btn-ghost">Reset to Offline</button>
-          <button type="submit" class="btn-primary">Save &amp; Apply</button>
+          <button type="button" id="cfg-clear-btn" class="btn-ghost" data-i18n="resetOffline">切回离线</button>
+          <button type="submit" class="btn-primary" data-i18n="saveApply">保存并生效</button>
         </div>
       </form>
     </div>

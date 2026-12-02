@@ -25,6 +25,16 @@ _OVERVIEW_RE = re.compile(
 )
 _SYMBOL_HINT_RE = re.compile(r"\b[a-z]+_[a-z0-9_]+\b|\b[A-Z][a-z]+[A-Z][A-Za-z0-9]*\b")
 _TEST_HINT_RE = re.compile(r"(test|pytest|单测|测试)", re.IGNORECASE)
+_EXPLAIN_FILE_RE = re.compile(r"(讲解|解释|分析|精读|提取.*知识点|explain|walkthrough)", re.IGNORECASE)
+
+
+def _find_mentioned_file(question: str, files_map: dict[str, Any]) -> str | None:
+    """Return an indexed file path explicitly mentioned in the user's question, if any."""
+    # Match longest path first so codelens/web/app.py beats app.py
+    for path in sorted(files_map.keys(), key=len, reverse=True):
+        if path in question:
+            return path
+    return None
 
 
 def _is_overview_question(question: str) -> bool:
@@ -131,7 +141,91 @@ class CodeLensAgent:
                     yield token(delta)
         else:
             chinese = bool(re.search(r"[\u3400-\u9fff]", question))
-            if _is_overview_question(question):
+            mentioned_file = (
+                _find_mentioned_file(question, self.toolbox.files_by_path)
+                if _EXPLAIN_FILE_RE.search(question)
+                else None
+            )
+            if mentioned_file is not None:
+                frec = self.toolbox.files_by_path[mentioned_file]
+                file_chunks = [
+                    ch for ch in self.toolbox.retriever.chunks
+                    if ch.file_path == mentioned_file and ch.symbol_type != "module"
+                ]
+                # Check if a specific symbol inside this file was also named
+                target_chunk = next(
+                    (ch for ch in sorted(file_chunks, key=lambda c: -len(c.symbol_name)) if ch.symbol_name in question),
+                    None,
+                )
+                neighbors = {"imports": [], "imported_by": [], "related": []}
+                if len(steps) < self.settings.max_agent_steps:
+                    n_args = {"file_path": mentioned_file, "hops": 1}
+                    n_obs = await run("get_neighbors", n_args)
+                    yield step("get_neighbors", n_args, n_obs)
+                    neighbors = json.loads(n_obs)
+                snippet = None
+                if frec.line_count >= 1 and len(steps) < self.settings.max_agent_steps:
+                    s_start = target_chunk.start_line if target_chunk else 1
+                    s_end = (
+                        min(target_chunk.end_line, s_start + 35)
+                        if target_chunk
+                        else min(frec.line_count, 30)
+                    )
+                    r_args = {"file_path": mentioned_file, "start_line": s_start, "end_line": s_end}
+                    r_obs = await run("read_file_lines", r_args)
+                    yield step("read_file_lines", r_args, r_obs)
+                    snippet = json.loads(r_obs)
+
+                if target_chunk is not None:
+                    cite = f"[{mentioned_file}:{target_chunk.start_line}-{target_chunk.end_line}]"
+                    yield token(
+                        f"### 函数/类精讲：`{target_chunk.symbol_name}` {cite}\n"
+                        if chinese
+                        else f"### Symbol Walkthrough: `{target_chunk.symbol_name}` {cite}\n"
+                    )
+                    if target_chunk.signature:
+                        yield token(f"- **签名**：`{target_chunk.signature}`\n" if chinese else f"- **Signature**: `{target_chunk.signature}`\n")
+                    if target_chunk.docstring.strip():
+                        yield token(f"- **说明**：{target_chunk.docstring.strip().splitlines()[0]}\n" if chinese else f"- **Summary**: {target_chunk.docstring.strip().splitlines()[0]}\n")
+                    yield token(
+                        f"- **类型与复杂度**：`{target_chunk.symbol_type}` · 圈复杂度 `C{target_chunk.complexity}` · 共 {target_chunk.end_line - target_chunk.start_line + 1} 行\n"
+                        if chinese
+                        else f"- **Type & Complexity**: `{target_chunk.symbol_type}` · complexity `C{target_chunk.complexity}` · {target_chunk.end_line - target_chunk.start_line + 1} lines\n"
+                    )
+                    if target_chunk.calls:
+                        calls_str = "、".join(f"`{c}`" for c in target_chunk.calls[:10])
+                        yield token(f"- **内部关键调用**：{calls_str}\n" if chinese else f"- **Key Internal Calls**: {calls_str}\n")
+                else:
+                    cite = f"[{mentioned_file}:1-{max(1, frec.line_count)}]"
+                    yield token(
+                        f"### 模块精讲：`{mentioned_file}` {cite}\n"
+                        if chinese
+                        else f"### Module Walkthrough: `{mentioned_file}` {cite}\n"
+                    )
+                    yield token(
+                        f"- **基本信息**：语言 `{frec.language}` · 共 {frec.line_count} 行 · 综合圈复杂度 `C{frec.complexity}` · 含 {len(file_chunks)} 个核心符号\n"
+                        if chinese
+                        else f"- **Overview**: `{frec.language}` · {frec.line_count} lines · complexity `C{frec.complexity}` · {len(file_chunks)} symbols\n"
+                    )
+                    if file_chunks:
+                        yield token("\n### 核心符号清单\n" if chinese else "\n### Key Symbols\n")
+                        for ch in file_chunks[:8]:
+                            c_ref = f"[{mentioned_file}:{ch.start_line}-{ch.end_line}]"
+                            doc = ch.docstring.strip().splitlines()[0] if ch.docstring.strip() else ch.signature
+                            yield token(f"- `{ch.symbol_name}`（C{ch.complexity}）{doc} {c_ref}\n")
+
+                if snippet is not None:
+                    s_cite = f"[{mentioned_file}:{snippet['start_line']}-{snippet['end_line']}]"
+                    yield token(f"\n### 源码片段 {s_cite}\n```\n{snippet['content']}\n```\n" if chinese else f"\n### Source Excerpt {s_cite}\n```\n{snippet['content']}\n```\n")
+                if neighbors["related"]:
+                    yield token("\n### 上下游依赖\n" if chinese else "\n### Module Dependencies\n")
+                    for direction in ("imports", "imported_by"):
+                        for path in neighbors[direction]:
+                            source, target = (mentioned_file, path) if direction == "imports" else (path, mentioned_file)
+                            size = self.toolbox.files_by_path[source].line_count
+                            verb = "导入" if chinese else "imports"
+                            yield token(f"- `{source}` {verb} `{target}` [{source}:1-{size}]\n")
+            elif _is_overview_question(question):
                 overview_raw = await run("get_repo_overview", {})
                 yield step("get_repo_overview", {}, overview_raw)
                 overview = json.loads(overview_raw)

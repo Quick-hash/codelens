@@ -10,19 +10,19 @@
 ![Zero-Key Mode](https://img.shields.io/badge/Mode-OpenAI%20API%20%2B%20Offline%20Grounded-38BDF8)
 ![License](https://img.shields.io/badge/License-MIT-34D399)
 
-**CodeLens** is a zero-black-box, pure-Python codebase intelligence engine. Point it at any local repository or HTTPS GitHub URL and it parses AST symbols & cyclomatic complexity, constructs an interactive module dependency graph, retrieves cross-file evidence via **BM25 + Vector + 1-hop Graph RRF**, and runs a multi-step tool-calling Agent whose `[file:start-end]` citations are strictly verified against real indexed source lines.
+**CodeLens** is a zero-black-box, pure-Python **Codebase Learning & Analysis Studio**. Point it at any local repository or HTTPS GitHub URL and it generates a **4-stage Guided Reading Roadmap**, detects the **Tech Stack & Engineering Knowledge Points**, opens an **Embedded Source Reader** with AST symbol outlines and 1-click function walkthroughs, visualizes a clean **Layered Architecture View**, exports **Markdown Study Notes**, and powers a multi-step **Hybrid + Graph RAG AI Tutor** whose `[file:start-end]` citations are strictly verified against real indexed source lines.
 
-> **Runs out of the box without an API key**: CodeLens supports any OpenAI-compatible LLM & Embedding endpoint (OpenAI, DeepSeek, SiliconFlow, Zhipu, etc.) **and** ships with a built-in zero-dependency local vector embedder + offline grounded synthesis mode so you can index, explore, ask, and run the full evaluation suite immediately.
+> **Runs out of the box without an API key**: CodeLens supports any OpenAI-compatible LLM & Embedding endpoint (DeepSeek, SiliconFlow, OpenAI, etc. — configurable live in the topbar `⚙ API` modal) **and** ships with a built-in zero-dependency local vector embedder + offline grounded learning & walkthrough mode.
 
 ---
 
 ## Screenshots
 
-### 3-Pane Interactive Web Console (Dependency Graph + Streaming Agent Trace + Verified Citations)
-![CodeLens Web Console](docs/images/console-overview.png)
+### Learning Studio — Guided Reading Roadmap, Tech Stack & Verified AI Tutor
+![CodeLens Learning Studio](docs/images/console-overview.png)
 
-### Click-to-Inspect Citation Drawer (Highlighted Source Lines)
-![CodeLens Citation Drawer](docs/images/citation-drawer.png)
+### Embedded Source Reader — AST Symbol Outline & 1-Click Function Walkthrough
+![CodeLens Source Reader](docs/images/citation-drawer.png)
 
 ---
 
@@ -46,33 +46,36 @@ flowchart LR
 
 ## Key Features
 
-- **Deep Python AST + JS/TS Ingestion**: Extracts functions, async functions, classes, methods, decorators, call lists, and McCabe cyclomatic complexity using Python's stdlib `ast` (with graceful syntax-error fallback), plus ES6/CommonJS symbol & import parsing for JS/TS and heading-aware Markdown chunking.
-- **Dependency Graph & Hub Detection**: Resolves Python absolute/relative/package imports and JS/TS relative imports into a directed module graph with in-degree/out-degree hub ranking and multi-hop BFS neighbor traversal.
+- **3-Tab Bilingual Learning Studio (ZH / EN)**:
+  - **Guided Reading Roadmap & Knowledge Cards**: Dependency-ordered 4-stage reading plan (Entry Points → Data Models & Hubs → Core Algorithms → Tests), auto-detected Tech Stack badges, and filterable Engineering Knowledge Points with clickable `[file:start-end]` examples.
+  - **Embedded Source Reader**: Center-stage line-numbered code viewer with clickable upstream/downstream dependency pills, AST Symbol Outline chips, and 1-click **Explain File / Explain Function / Extract Concepts** triggers.
+  - **Layered Architecture View & 1-Click `.md` Export**: Clean directory-layered module cards (no cluttered spiderwebs) and instant Markdown Study Notes download (`/api/export/notes`).
+  - **Local & GitHub Repo History + Quick Demos**: Analyze any local directory on `127.0.0.1` or shallow-clone any public HTTPS GitHub repo, with saved recent history and 1-click open-source demo presets.
+- **Deep Python AST + JS/TS Ingestion**: Extracts functions, async functions, classes, methods, decorators, call lists, and McCabe cyclomatic complexity using Python's stdlib `ast` (with graceful syntax-error fallback), plus ES6/CommonJS symbol & import parsing for JS/TS.
 - **Zero-Black-Box Hybrid + Graph RAG**:
   - Code-aware tokenizer (`camelCase`, `snake_case`, path segments, and CJK bigrams) + weighted **BM25**
   - OpenAI-compatible `/embeddings` client with automatic fallback to a deterministic 512-dim blake2b hashed token/3-gram **Local TF-IDF Vector Index**
   - **Reciprocal Rank Fusion (RRF)** + **1-hop dependency graph neighbor boosting**
-- **Multi-Step Tool-Calling Agent & Anti-Hallucination Verifier**:
-  - Bounded agent loop (`max_agent_steps`) with 5 sandboxed tools: `search_code`, `get_symbol`, `get_neighbors`, `read_file_lines` (120-line cap, path-traversal safe), and `get_repo_overview`
-  - Streams live `step`, `token`, and `done` events over FastAPI **Server-Sent Events (SSE)**
-  - `verify_citations` strips fenced code blocks and checks every `[path:start-end]` citation against actual indexed file paths and line counts
+- **Multi-Step Tool-Calling AI Tutor & Anti-Hallucination Verifier**:
+  - Bounded agent loop (`max_agent_steps`) with 5 sandboxed tools streamed over FastAPI **Server-Sent Events (SSE)**, plus live in-UI `⚙ API` configuration
+  - `verify_citations` strips fenced code blocks and verifies every `[path:start-end]` citation against actual indexed file paths and line counts
 - **Reproducible 4-Way Ablation Benchmark**: Built-in `codelens eval` runs 32 cross-file & symbol queries across `bm25`, `vector`, `hybrid`, and `hybrid_graph` modes.
 
 ---
 
 ## Ablation Evaluation Benchmark
 
-Reproduce locally with `codelens eval . --top-k 5` (deterministic offline mode on this repository: 30 indexed files, 199 AST/doc chunks, 64 dependency edges, 32 cross-file & symbol queries):
+Reproduce locally with `codelens eval . --top-k 5` (deterministic offline mode on this repository: 33 indexed files, 224 AST/doc chunks, 72 dependency edges, 32 cross-file & symbol queries):
 
 | Retrieval Strategy | Recall@5 | HitRate@5 | MRR@5 | Avg Latency (ms) |
 |---|---:|---:|---:|---:|
-| BM25 Only (Code Tokenizer) | 59.9% | 68.8% | 0.414 | 0.47 |
-| Vector Only (Local Hash TF-IDF) | 63.0% | 75.0% | 0.539 | 7.28 |
-| Hybrid (BM25 + Vector RRF) | 69.3% | 81.2% | 0.558 | 7.58 |
-| **Hybrid + Graph (RRF + 1-hop Boost)** | **79.2%** | **87.5%** | **0.625** | **7.67** |
+| BM25 Only (Code Tokenizer) | 53.6% | 59.4% | 0.384 | 0.54 |
+| Vector Only (Local Hash TF-IDF) | 61.5% | 75.0% | 0.542 | 8.31 |
+| Hybrid (BM25 + Vector RRF) | 66.1% | 78.1% | 0.539 | 8.56 |
+| **Hybrid + Graph (RRF + 1-hop Boost)** | **79.2%** | **87.5%** | **0.584** | **8.69** |
 
-- **End-to-End Citation Verification**: **100.0%** verified across all 32 benchmark queries (checks indexed file existence and line-range bounds; avg 8.72 verified citations/answer, avg 8.72 ms latency in offline grounded mode).
-- **Takeaway**: Each layer yields a clear monotonic gain—RRF fusion lifts `Recall@5` from `59.9%`/`63.0%` to `69.3%`, and adding **1-hop AST dependency graph expansion** further raises `Recall@5` to **`79.2%` (+16.2~19.3 pp over single baselines)** and `MRR@5` to **`0.625`** with negligible latency overhead.
+- **End-to-End Citation Verification**: **100.0%** verified across all 32 benchmark queries (checks indexed file existence and line-range bounds; avg 8.97 verified citations/answer, avg 9.77 ms latency in offline grounded mode).
+- **Takeaway**: Each layer yields a clear monotonic gain—RRF fusion lifts `Recall@5` from `53.6%`/`61.5%` to `66.1%`, and adding **1-hop AST dependency graph expansion** further raises `Recall@5` to **`79.2%` (+17.7~25.6 pp over single baselines)** and `MRR@5` to **`0.584`** with negligible latency overhead.
 
 ---
 
