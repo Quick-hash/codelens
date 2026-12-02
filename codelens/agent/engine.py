@@ -183,7 +183,7 @@ class CodeLensAgent:
                 if shown_hubs:
                     yield token("\n### 核心模块与架构枢纽\n" if chinese else "\n### Core Modules & Architecture Hubs\n")
                     chunks_by_file: dict[str, list] = {}
-                    for ch in self.toolbox.chunks:
+                    for ch in self.toolbox.retriever.chunks:
                         chunks_by_file.setdefault(ch.file_path, []).append(ch)
                     for hub in shown_hubs:
                         fp = hub["id"]
