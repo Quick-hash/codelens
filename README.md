@@ -59,24 +59,58 @@ flowchart LR
 - **Multi-Step Tool-Calling AI Tutor & Citation Verifier**:
   - Bounded agent loop (`max_agent_steps`) with 5 sandboxed tools streamed over FastAPI **Server-Sent Events (SSE)**, plus live in-UI `⚙ API` configuration
   - `verify_citations` strips fenced code blocks and verifies every `[path:start-end]` citation against actual indexed file paths and line counts
-- **Reproducible 4-Way Ablation Benchmark**: Built-in `codelens eval` runs 32 cross-file & symbol queries across `bm25`, `vector`, `hybrid`, and `hybrid_graph` modes.
+- **Reproducible 4-Way Ablation Benchmark**: Built-in `codelens eval` runs 32 cross-file & symbol queries across `bm25`, `vector`, `hybrid`, and `hybrid_graph` modes, plus pinned external-repo datasets (requests, Flask) that auto-select by ground-truth file matching to measure cross-repository generalization.
 
 ---
 
 ## Ablation Evaluation Benchmark
 
-Reproduce locally with `codelens eval . --top-k 5` (deterministic offline mode on this repository: 31 benchmark files, 210 AST/doc chunks, 73 dependency edges, 32 cross-file & symbol queries; README files are excluded from the benchmark corpus so the published table cannot shift its own measurements):
+Reproduce locally with `codelens eval . --top-k 5` (deterministic offline mode on this repository: 32 benchmark files, 215 AST/doc chunks, 76 dependency edges, 32 cross-file & symbol queries; README files are excluded from the benchmark corpus so the published table cannot shift its own measurements):
 
 | Retrieval Strategy | Recall@5 | HitRate@5 | MRR@5 | Avg Latency (ms) |
 |---|---:|---:|---:|---:|
-| BM25 Only (Code Tokenizer) | 68.8% | 81.2% | 0.536 | 0.61 |
-| Vector Only (Local Hash TF-IDF) | 62.5% | 78.1% | 0.578 | 7.35 |
-| Hybrid (BM25 + Vector RRF) | 68.8% | 84.4% | 0.643 | 8.99 |
-| **Hybrid + Graph (RRF + 1-hop Boost)** | **83.3%** | **93.8%** | **0.630** | **8.77** |
+| BM25 Only (Code Tokenizer) | 60.9% | 71.9% | 0.475 | 0.64 |
+| Vector Only (Local Hash TF-IDF) | 62.5% | 78.1% | 0.573 | 7.63 |
+| Hybrid (BM25 + Vector RRF) | 68.8% | 84.4% | 0.589 | 8.00 |
+| **Hybrid + Graph (RRF + 1-hop Boost)** | **81.8%** | **93.8%** | **0.585** | **8.87** |
 
-- **End-to-End Citation Resolution**: **100.0%** of emitted citations resolve to real indexed lines across all 32 benchmark queries (file-existence and line-range checks; avg 9.34 citations/answer, avg latency 9.49 ms in offline grounded mode on the test machine).
-- **Takeaway**: RRF fusion mainly improves ranking quality — `MRR@5` rises from `0.536`/`0.578` to `0.643` and `HitRate@5` to `84.4%` at BM25-level recall. Adding **1-hop AST dependency graph expansion** then lifts `Recall@5` to **`83.3%` (+14.5 pp over hybrid; +14.5~20.8 pp over single baselines)** and `HitRate@5` to **`93.8%`**, with a small `MRR@5` cost (`0.643` → `0.630`): graph expansion recovers additional relevant files while roughly preserving first-hit rank, at negligible latency overhead.
+- **End-to-End Citation Resolution**: **100.0%** of emitted citations resolve to real indexed lines across all 32 benchmark queries (file-existence and line-range checks; avg 9.31 citations/answer, avg latency 9.92 ms in offline grounded mode on the test machine).
+- **Takeaway**: RRF fusion lifts `Recall@5` from `60.9%`/`62.5%` to `68.8%` and `MRR@5` to `0.589`. Adding **1-hop AST dependency graph expansion** then raises `Recall@5` to **`81.8%` (+13.0 pp over hybrid; +19.3~20.9 pp over single baselines)** and `HitRate@5` to **`93.8%`**, with `MRR@5` essentially flat (`0.585`): graph expansion recovers additional relevant files while roughly preserving first-hit rank, at negligible latency overhead.
 - **Verification scope**: citation checking confirms each `[path:start-end]` reference resolves to real indexed source lines (the file exists and the range is in bounds). It does not yet judge whether the cited lines semantically support the claim; semantic-support checking is future work.
+
+---
+
+## External-Repo Benchmark
+
+To check the retriever generalizes beyond CodeLens's own codebase, the same 4-way ablation runs on two pinned third-party repositories (20 cross-file & symbol queries each, ground truth annotated against the pinned source). The eval runner auto-selects the dataset whose expected files match the indexed repository (`--dataset` overrides):
+
+```bash
+git clone https://github.com/psf/requests && git -C requests checkout 3c7baaa05ab4aa49cc819ce3a819d260de19c157
+codelens eval requests --top-k 5
+git clone https://github.com/pallets/flask && git -C flask checkout 49943b5a94413a530761350f04e896f76e8d620e
+codelens eval flask --top-k 5
+```
+
+**requests** @ `3c7baaa05ab4` (46 benchmark files, 768 chunks, 106 edges):
+
+| Retrieval Strategy | Recall@5 | HitRate@5 | MRR@5 | Avg Latency (ms) |
+|---|---:|---:|---:|---:|
+| BM25 Only (Code Tokenizer) | 92.5% | 95.0% | 0.879 | 2.27 |
+| Vector Only (Local Hash TF-IDF) | 55.0% | 60.0% | 0.392 | 26.81 |
+| Hybrid (BM25 + Vector RRF) | 82.5% | 85.0% | 0.662 | 30.11 |
+| **Hybrid + Graph (RRF + 1-hop Boost)** | **100.0%** | **100.0%** | **0.812** | **34.32** |
+
+**flask** @ `49943b5a9441` (86 benchmark files, 1005 chunks, 166 edges):
+
+| Retrieval Strategy | Recall@5 | HitRate@5 | MRR@5 | Avg Latency (ms) |
+|---|---:|---:|---:|---:|
+| BM25 Only (Code Tokenizer) | 90.0% | 95.0% | 0.775 | 5.20 |
+| Vector Only (Local Hash TF-IDF) | 65.0% | 70.0% | 0.421 | 35.70 |
+| Hybrid (BM25 + Vector RRF) | 85.0% | 90.0% | 0.633 | 39.62 |
+| **Hybrid + Graph (RRF + 1-hop Boost)** | **90.0%** | **90.0%** | **0.478** | **38.07** |
+
+- **Citation resolution**: **100.0%** on both repositories (avg 12.6 / 12.05 citations per answer, offline grounded mode).
+- **Takeaway (honest)**: symbol-heavy code queries are lexically friendly, so BM25 alone is strong externally (92.5% / 90.0% Recall@5). The local hash TF-IDF vector is the weak leg (55.0% / 65.0%) and pulls RRF fusion below BM25 on MRR. 1-hop graph expansion consistently lifts recall (82.5%→100.0% on requests; 85.0%→90.0% on flask) but costs MRR on hub-dense graphs like Flask's (0.633→0.478), where high-degree hubs inject many neighbors into the top ranks. Replacing the hash vector with semantic embeddings is the next lever.
 
 ---
 

@@ -54,6 +54,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_eval = sub.add_parser("eval", help="Run 4-way retrieval ablation and citation benchmark")
     p_eval.add_argument("source", nargs="?", default=".", help="Repository path to evaluate")
     p_eval.add_argument("--top-k", type=int, default=5, help="Top-K cutoff for Recall/MRR")
+    p_eval.add_argument(
+        "--dataset",
+        choices=["auto", "codelens", "requests", "flask"],
+        default="auto",
+        help="Eval dataset (auto selects by matching expected files)",
+    )
     p_eval.add_argument("--json-out", type=Path, default=None, help="Optional path to save JSON report")
     p_eval.add_argument("--min-recall", type=float, default=None, help="Fail if hybrid_graph Recall@K is below threshold")
     p_eval.add_argument(
@@ -114,7 +120,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "eval":
-        report = run_evaluation(source=args.source, top_k=args.top_k)
+        report = run_evaluation(
+            source=args.source,
+            top_k=args.top_k,
+            dataset=None if args.dataset == "auto" else args.dataset,
+        )
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)
             args.json_out.write_text(
