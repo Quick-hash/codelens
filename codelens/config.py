@@ -25,6 +25,7 @@ class Settings:
     cache_dir: Path = Path(".codelens_cache")
     request_timeout: float = 45.0
     allowed_root: Path | None = None
+    demo_mode: bool = False
 
     @property
     def llm_enabled(self) -> bool:
@@ -65,4 +66,5 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
         cache_dir=Path(os.getenv("CODELENS_CACHE_DIR", ".codelens_cache")),
         request_timeout=float(os.getenv("CODELENS_REQUEST_TIMEOUT", "45.0")),
         allowed_root=Path(raw_allowed).expanduser().resolve() if raw_allowed else None,
+        demo_mode=os.getenv("CODELENS_DEMO_MODE", "").strip().lower() in {"1", "true", "yes"},
     )

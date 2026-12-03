@@ -44,6 +44,7 @@
       resetOffline: "切回离线",
       saveApply: "保存并生效",
       offlineBadge: "离线模式",
+      demoBadge: "公开 Demo · 离线模式",
       readSource: "读源码",
       aiExplain: "AI 讲解",
       deepAsk: "AI 深入讲",
@@ -99,6 +100,7 @@
       resetOffline: "Reset to Offline",
       saveApply: "Save & Apply",
       offlineBadge: "Offline Mode",
+      demoBadge: "Public Demo · Offline",
       readSource: "Source",
       aiExplain: "Explain",
       deepAsk: "Ask Tutor",
@@ -224,7 +226,16 @@
       if (!res.ok) return;
       const info = await res.json();
       const badge = $("runtime-badge");
-      if (info.llm_enabled) {
+      if (info.demo_mode) {
+        // Public demo: the sample repository is preloaded and fixed;
+        // hide repo loading and LLM configuration controls.
+        badge.textContent = t("demoBadge");
+        badge.className = "badge badge-offline";
+        const form = $("load-repo-form");
+        if (form) form.style.display = "none";
+        const cfgBtn = $("config-btn");
+        if (cfgBtn) cfgBtn.style.display = "none";
+      } else if (info.llm_enabled) {
         badge.textContent = `LLM: ${info.model}`;
         badge.className = "badge badge-online";
       } else {

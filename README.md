@@ -65,18 +65,18 @@ flowchart LR
 
 ## Ablation Evaluation Benchmark
 
-Reproduce locally with `codelens eval . --top-k 5` (deterministic offline mode on this repository: 32 benchmark files, 223 AST/doc chunks, 78 dependency edges, 32 cross-file & symbol queries; README files are excluded from the benchmark corpus so the published table cannot shift its own measurements):
+Reproduce locally with `codelens eval . --top-k 5` (deterministic offline mode on this repository: 32 benchmark files, 224 AST/doc chunks, 78 dependency edges, 32 cross-file & symbol queries; README files are excluded from the benchmark corpus so the published table cannot shift its own measurements):
 
 | Retrieval Strategy | Recall@5 | HitRate@5 | MRR@5 | Avg Latency (ms) |
 |---|---:|---:|---:|---:|
-| BM25 Only (Code Tokenizer) | 60.9% | 71.9% | 0.480 | 0.68 |
-| Vector Only (Local Hash TF-IDF) | 64.1% | 78.1% | 0.558 | 7.60 |
-| Hybrid (BM25 + Vector RRF) | 68.8% | 84.4% | 0.589 | 8.78 |
-| **Hybrid + Graph (RRF + 1-hop Boost)** | **80.7%** | **93.8%** | **0.571** | **8.22** |
+| BM25 Only (Code Tokenizer) | 57.8% | 68.8% | 0.474 | 0.68 |
+| Vector Only (Local Hash TF-IDF) | 62.5% | 78.1% | 0.558 | 7.58 |
+| Hybrid (BM25 + Vector RRF) | 68.8% | 84.4% | 0.589 | 9.15 |
+| **Hybrid + Graph (RRF + 1-hop Boost)** | **80.7%** | **93.8%** | **0.555** | **8.46** |
 
-- **End-to-End Citation Resolution**: **100.0%** of emitted citations resolve to real indexed lines across all 32 benchmark queries (file-existence and line-range checks; avg 9.47 citations/answer, avg latency 18.48 ms in offline grounded mode on the test machine).
-- **Citation Support Check** (threshold 0.35): **93.0%** of assessed genuine citations are judged supported by their cited lines; **47.4%** of cross-case mismatched citations (claim re-scored against a different file's lines) are flagged as unsupported.
-- **Takeaway**: RRF fusion lifts `Recall@5` from `60.9%`/`64.1%` to `68.8%` and `MRR@5` to `0.589`. Adding **1-hop AST dependency graph expansion** then raises `Recall@5` to **`80.7%` (+11.9 pp over hybrid; +16.6~19.8 pp over single baselines)** and `HitRate@5` to **`93.8%`**, with `MRR@5` essentially flat (`0.571`): graph expansion recovers additional relevant files while roughly preserving first-hit rank, at negligible latency overhead.
+- **End-to-End Citation Resolution**: **100.0%** of emitted citations resolve to real indexed lines across all 32 benchmark queries (file-existence and line-range checks; avg 9.44 citations/answer, avg latency 18.60 ms in offline grounded mode on the test machine).
+- **Citation Support Check** (threshold 0.35): **93.5%** of assessed genuine citations are judged supported by their cited lines; **47.2%** of cross-case mismatched citations (claim re-scored against a different file's lines) are flagged as unsupported.
+- **Takeaway**: RRF fusion lifts `Recall@5` from `57.8%`/`62.5%` to `68.8%` and `MRR@5` to `0.589`. Adding **1-hop AST dependency graph expansion** then raises `Recall@5` to **`80.7%` (+11.9 pp over hybrid; +18.2~22.9 pp over single baselines)** and `HitRate@5` to **`93.8%`**, with `MRR@5` essentially flat (`0.555`): graph expansion recovers additional relevant files while roughly preserving first-hit rank, at negligible latency overhead.
 - **Verification scope**: citation checking has two layers — resolution (the file exists and the range is in bounds) and support (IDF-weighted coverage of the claim's discriminative code tokens by the cited lines, threshold calibrated on 623 genuine vs. 623 mismatched citations across the three datasets). Support scoring is a lexical-semantic proxy, not an entailment proof: it flags citations pointing at unrelated code, but a claim can still be wrong while sharing vocabulary with its citation. LLM-judged entailment checking is future work.
 
 ---
@@ -154,9 +154,13 @@ codelens eval . --top-k 5
 ### 5. Docker
 ```bash
 docker build -t codelens .
-# Bound to localhost (127.0.0.1) with Web repo loading confined to /workspace via CODELENS_ALLOWED_ROOT
-docker run -p 127.0.0.1:8000:8000 -v "$(pwd):/workspace" codelens codelens serve /workspace --host 0.0.0.0 --port 8000
+# No mount: serves the bundled CodeLens source as a ready-to-explore demo
+docker run -p 127.0.0.1:8000:8000 codelens
+# Mount a repository at /workspace to analyze it instead (loading confined to /workspace)
+docker run -p 127.0.0.1:8000:8000 -v "$(pwd):/workspace" codelens
 ```
+
+For a public hosted demo, set `CODELENS_DEMO_MODE=1`: only the preloaded sample repository can be loaded and LLM settings are frozen, so visitors cannot turn the deployment into an arbitrary clone/index service.
 
 ---
 

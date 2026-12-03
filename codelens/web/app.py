@@ -59,10 +59,15 @@ class _AppState:
         settings: Settings,
         allowed_root: Path | None,
         workspace: CodeLensWorkspace | None = None,
+        demo_source: str | None = None,
     ):
         self.settings = settings
         self.allowed_root = allowed_root
         self.workspace = workspace
+        # In demo mode only the preloaded sample repository may be (re)loaded
+        # and LLM settings are frozen, so a public deployment cannot be
+        # turned into an arbitrary clone/index service.
+        self.demo_source = demo_source if settings.demo_mode else None
         self.snapshots: OrderedDict[str, CodeLensWorkspace] = OrderedDict()
         if workspace is not None:
             self.register_workspace(workspace)
@@ -169,6 +174,7 @@ def create_app(
         effective_root = None
 
     initial_ws = None
+    validated_default: str | None = None
     if default_repo:
         default_source = default_repo.strip()
         if default_source and not is_github_url(default_source) and "://" not in default_source:
@@ -178,7 +184,12 @@ def create_app(
         except HTTPException as exc:
             raise ValueError(exc.detail) from exc
         initial_ws = CodeLensWorkspace.from_source(validated_default, cfg)
-    state = _AppState(settings=cfg, allowed_root=effective_root, workspace=initial_ws)
+    if cfg.demo_mode and initial_ws is None:
+        raise ValueError("Demo mode requires a preloaded sample repository (default_repo).")
+    state = _AppState(
+        settings=cfg, allowed_root=effective_root, workspace=initial_ws,
+        demo_source=validated_default,
+    )
 
     app = FastAPI(
         title="CodeLens",
@@ -206,10 +217,16 @@ def create_app(
             "repo_name": state.workspace.summary.name if state.workspace else None,
             "repo_id": state.workspace.summary.repo_id if state.workspace else None,
             "allowed_root": str(state.allowed_root) if state.allowed_root else None,
+            "demo_mode": state.settings.demo_mode,
         }
 
     @app.post("/api/config")
     async def update_config(payload: ConfigUpdateRequest) -> dict[str, Any]:
+        if state.settings.demo_mode:
+            raise HTTPException(
+                status_code=403,
+                detail="LLM settings are frozen in demo mode.",
+            )
         async with state.lock:
             state.update_llm_settings(payload.api_key, payload.base_url, payload.model)
         return {
@@ -227,6 +244,11 @@ def create_app(
     @app.post("/api/repos/load")
     async def load_repo(payload: LoadRepoRequest) -> dict[str, Any]:
         validated_source = _validate_web_source(payload.source, state.allowed_root)
+        if state.settings.demo_mode and validated_source != state.demo_source:
+            raise HTTPException(
+                status_code=403,
+                detail="Demo mode: only the bundled sample repository can be loaded.",
+            )
         async with state.lock:
             try:
                 ws = await asyncio.to_thread(
