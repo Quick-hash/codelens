@@ -74,6 +74,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Fail if genuine citation support rate is below threshold",
     )
+    p_eval.add_argument(
+        "--local-embedding-model",
+        default=None,
+        help="Local semantic embedding model for the vector route (fastembed), e.g. BAAI/bge-small-en-v1.5",
+    )
     p_eval.add_argument("--quiet", action="store_true", help="Print compact summary only")
 
     return parser
@@ -130,6 +135,7 @@ def main(argv: list[str] | None = None) -> int:
             source=args.source,
             top_k=args.top_k,
             dataset=None if args.dataset == "auto" else args.dataset,
+            local_embedding_model=args.local_embedding_model,
         )
         if args.json_out is not None:
             args.json_out.parent.mkdir(parents=True, exist_ok=True)

@@ -76,6 +76,7 @@ class EvalReport:
     agent_support_rate: float = 1.0
     agent_mismatch_flag_rate: float = 0.0
     support_threshold: float = DEFAULT_SUPPORT_THRESHOLD
+    vector_backend: str = "hash-tfidf"
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -94,6 +95,7 @@ class EvalReport:
             "agent_support_rate": self.agent_support_rate,
             "agent_mismatch_flag_rate": self.agent_mismatch_flag_rate,
             "support_threshold": self.support_threshold,
+            "vector_backend": self.vector_backend,
         }
 
 
@@ -210,6 +212,7 @@ def run_evaluation(
     top_k: int = 5,
     cases: tuple[EvalCase, ...] | None = None,
     dataset: str | None = None,
+    local_embedding_model: str | None = None,
 ) -> EvalReport:
     """Run all 4 retrieval ablations and offline agent citation verification.
 
@@ -217,9 +220,18 @@ def run_evaluation(
     otherwise ``dataset`` names a registered set; otherwise the set whose
     expected files best match the indexed repository is auto-selected
     (CodeLens self-benchmark or an external-repo set such as requests).
+
+    ``local_embedding_model`` selects a local semantic embedding backend
+    (fastembed) for the vector route; when omitted, the zero-dependency
+    hashed TF-IDF backend is used.
     """
     # Force deterministic offline settings so CI and local runs are 100% reproducible.
-    offline_settings = Settings(api_key="", embedding_api_key="", embedding_model="")
+    offline_settings = Settings(
+        api_key="",
+        embedding_api_key="",
+        embedding_model="",
+        local_embedding_model=local_embedding_model or "",
+    )
     ws = CodeLensWorkspace.from_source(str(source), settings=offline_settings)
 
     # Exclude README files from the benchmark corpus: the README publishes
@@ -274,6 +286,7 @@ def run_evaluation(
         agent_avg_latency_ms=agent_ms,
         agent_support_rate=support_rate,
         agent_mismatch_flag_rate=flag_rate,
+        vector_backend=ws.retriever.vector.backend,
     )
 
 
@@ -295,6 +308,7 @@ def format_markdown_report(report: EvalReport) -> str:
             f"{report.chunk_count} AST/doc chunks, {report.edge_count} dependency edges"
         ),
         f"- **Benchmark Queries**: {report.agent_cases} cross-file & symbol queries (`top_k={report.top_k}`)",
+        f"- **Vector Backend**: `{report.vector_backend}`",
         (
             f"- **End-to-End Agent Citation Verification**: "
             f"**{report.agent_citation_accuracy * 100:.1f}%** verified "
@@ -312,9 +326,14 @@ def format_markdown_report(report: EvalReport) -> str:
         f"| Retrieval Strategy | Recall@{report.top_k} | HitRate@{report.top_k} | MRR@{report.top_k} | Avg Latency (ms) |",
         "|---|---:|---:|---:|---:|",
     ]
+    vector_label = (
+        "Vector Only (Local Hash TF-IDF)"
+        if report.vector_backend == "hash-tfidf"
+        else f"Vector Only ({report.vector_backend})"
+    )
     labels = {
         "bm25": "BM25 Only (Code Tokenizer)",
-        "vector": "Vector Only (Local Hash TF-IDF)",
+        "vector": vector_label,
         "hybrid": "Hybrid (BM25 + Vector RRF)",
         "hybrid_graph": "**Hybrid + Graph (RRF + 1-hop Boost)**",
     }
