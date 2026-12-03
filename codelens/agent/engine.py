@@ -8,7 +8,7 @@ from typing import Any
 
 from codelens.agent.llm_client import LLMClient
 from codelens.agent.tools import TOOL_SCHEMAS, RepoToolbox
-from codelens.agent.verifier import verify_citations
+from codelens.agent.verifier import TfidfSupportScorer, support_rate, verify_citations
 from codelens.config import Settings, load_settings
 from codelens.models import AgentAnswer, AgentStep
 
@@ -78,6 +78,7 @@ class CodeLensAgent:
         self.toolbox = toolbox
         self.settings = settings or load_settings()
         self.llm = llm_client or LLMClient(self.settings)
+        self._support_scorer = TfidfSupportScorer(toolbox.retriever.vector.local)
 
     async def ask(self, question: str, top_k: int = 6, mode: str = "hybrid_graph") -> AgentAnswer:
         async for event in self.ask_stream(question, top_k, mode):
@@ -286,13 +287,20 @@ class CodeLensAgent:
                             continue
                         mod_chunks = chunks_by_file.get(fp, [])
                         doc = ""
+                        doc_chunk = None
                         for ch in mod_chunks:
                             if ch.docstring.strip():
                                 doc = ch.docstring.strip().splitlines()[0]
+                                doc_chunk = ch
                                 break
                         if not doc and hub.get("symbols"):
                             doc = ", ".join(hub["symbols"][:4])
-                        cite = f"[{fp}:1-{min(frec.line_count, 30)}]"
+                        # Cite the chunk the summary actually came from so the
+                        # reference covers the quoted evidence.
+                        if doc_chunk is not None:
+                            cite = f"[{fp}:{doc_chunk.start_line}-{doc_chunk.end_line}]"
+                        else:
+                            cite = f"[{fp}:1-{min(frec.line_count, 30)}]"
                         deg = (
                             f"被依赖 {hub['in_degree']} 次 / 依赖 {hub['out_degree']} 个模块"
                             if chinese
@@ -359,10 +367,13 @@ class CodeLensAgent:
                             yield token(f"- `{source}` {verb} `{target}` [{source}:1-{size}]\n")
 
         answer = "".join(parts)
-        citations, accuracy = verify_citations(answer, self.toolbox.files_by_path)
+        citations, accuracy = verify_citations(
+            answer, self.toolbox.files_by_path, support_scorer=self._support_scorer
+        )
         online = self.settings.llm_enabled
         final = AgentAnswer(question=question, answer=answer, mode="online" if online else "offline",
                             model=self.settings.model if online else "offline-grounded",
                             steps=steps, retrieved_chunks=list(retrieved.values()), citations=citations,
-                            citation_accuracy=accuracy, latency_ms=(perf_counter() - started) * 1000)
+                            citation_accuracy=accuracy, citation_support_rate=support_rate(citations),
+                            latency_ms=(perf_counter() - started) * 1000)
         yield {"type": "done", "data": final.model_dump()}

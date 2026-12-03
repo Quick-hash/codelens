@@ -8,6 +8,7 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any
 
+from codelens.agent.verifier import DEFAULT_SUPPORT_THRESHOLD, TfidfSupportScorer
 from codelens.config import Settings
 from codelens.eval.dataset import CODELENS_EVAL_CASES, EvalCase
 from codelens.eval.external_datasets import EXTERNAL_DATASETS, PINNED_REVISIONS
@@ -72,6 +73,9 @@ class EvalReport:
     agent_citation_accuracy: float
     agent_avg_citations: float
     agent_avg_latency_ms: float
+    agent_support_rate: float = 1.0
+    agent_mismatch_flag_rate: float = 0.0
+    support_threshold: float = DEFAULT_SUPPORT_THRESHOLD
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -87,6 +91,9 @@ class EvalReport:
             "agent_citation_accuracy": self.agent_citation_accuracy,
             "agent_avg_citations": self.agent_avg_citations,
             "agent_avg_latency_ms": self.agent_avg_latency_ms,
+            "agent_support_rate": self.agent_support_rate,
+            "agent_mismatch_flag_rate": self.agent_mismatch_flag_rate,
+            "support_threshold": self.support_threshold,
         }
 
 
@@ -141,21 +148,61 @@ async def _evaluate_agent_citations(
     ws: CodeLensWorkspace,
     cases: tuple[EvalCase, ...],
     top_k: int,
-) -> tuple[float, float, float]:
+) -> tuple[float, float, float, float, float]:
+    """Measure citation resolution, support, and mismatch detection.
+
+    Support rate is the fraction of assessed genuine citations whose claim
+    is judged supported by the cited lines. The mismatch probe re-scores
+    each claim against a different file's cited lines (cross-case rotation)
+    and reports how often the checker flags the wrong citation — a
+    synthetic stand-in for hallucinated citation targets.
+    """
     total_citations = 0
     valid_citations = 0
     latencies: list[float] = []
+    assessed: list[tuple[str, str, str]] = []  # (claim, file_path, cited_text)
+    supported = 0
 
     for case in cases:
         ans = await ws.agent.ask(case.query, top_k=top_k, mode="hybrid_graph")
         latencies.append(ans.latency_ms)
         total_citations += len(ans.citations)
         valid_citations += sum(1 for c in ans.citations if c.valid)
+        for check in ans.citations:
+            if check.valid and check.supported is not None:
+                supported += 1 if check.supported else 0
+                file = ws.toolbox.files_by_path[check.file_path]
+                cited = "\n".join(
+                    file.content.splitlines()[check.start_line - 1:check.end_line]
+                )
+                assessed.append((check.claim, check.file_path, cited))
 
     accuracy = (valid_citations / total_citations) if total_citations else 0.0
     avg_cites = total_citations / max(1, len(cases))
     avg_ms = sum(latencies) / max(1, len(cases))
-    return round(accuracy, 4), round(avg_cites, 2), round(avg_ms, 2)
+    support = (supported / len(assessed)) if assessed else 1.0
+
+    scorer = TfidfSupportScorer(ws.retriever.vector.local)
+    flagged = 0
+    probed = 0
+    n = len(assessed)
+    for i, (claim, file_path, _cited) in enumerate(assessed):
+        for step in range(1, n):
+            _claim2, file_path2, cited2 = assessed[(i + step) % n]
+            if file_path2 != file_path:
+                score = scorer.score(claim, cited2)
+                if score is not None:
+                    probed += 1
+                    flagged += 1 if score < DEFAULT_SUPPORT_THRESHOLD else 0
+                break
+    flag_rate = (flagged / probed) if probed else 0.0
+    return (
+        round(accuracy, 4),
+        round(avg_cites, 2),
+        round(avg_ms, 2),
+        round(support, 4),
+        round(flag_rate, 4),
+    )
 
 
 def run_evaluation(
@@ -209,7 +256,7 @@ def run_evaluation(
         raise ValueError("No evaluation cases match the indexed repository files.")
 
     mode_results = [_evaluate_mode(ws, active_cases, mode, top_k=top_k) for mode in MODES]
-    cite_acc, avg_cites, agent_ms = asyncio.run(
+    cite_acc, avg_cites, agent_ms, support_rate, flag_rate = asyncio.run(
         _evaluate_agent_citations(ws, active_cases, top_k=top_k)
     )
 
@@ -225,6 +272,8 @@ def run_evaluation(
         agent_citation_accuracy=cite_acc,
         agent_avg_citations=avg_cites,
         agent_avg_latency_ms=agent_ms,
+        agent_support_rate=support_rate,
+        agent_mismatch_flag_rate=flag_rate,
     )
 
 
@@ -251,6 +300,13 @@ def format_markdown_report(report: EvalReport) -> str:
             f"**{report.agent_citation_accuracy * 100:.1f}%** verified "
             f"(avg {report.agent_avg_citations} citations/answer, "
             f"avg latency {report.agent_avg_latency_ms:.2f} ms in offline grounded mode)"
+        ),
+        (
+            f"- **Citation Support Check** (threshold {report.support_threshold}): "
+            f"**{report.agent_support_rate * 100:.1f}%** of assessed genuine citations "
+            f"judged supported by their cited lines; "
+            f"**{report.agent_mismatch_flag_rate * 100:.1f}%** of cross-case mismatched "
+            f"citations flagged as unsupported"
         ),
         "",
         f"| Retrieval Strategy | Recall@{report.top_k} | HitRate@{report.top_k} | MRR@{report.top_k} | Avg Latency (ms) |",

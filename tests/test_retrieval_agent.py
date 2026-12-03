@@ -7,7 +7,12 @@ import pytest
 
 from codelens.agent.engine import CodeLensAgent
 from codelens.agent.llm_client import LLMClient
-from codelens.agent.verifier import verify_citations
+from codelens.agent.verifier import (
+    TfidfSupportScorer,
+    extract_claim,
+    support_rate,
+    verify_citations,
+)
 from codelens.config import Settings
 from codelens.indexing.bm25 import BM25Index, tokenize_code
 from codelens.indexing.embeddings import LocalVectorEmbedder, VectorIndex
@@ -122,6 +127,33 @@ def test_verify_citations(workspace):
     assert checks[0].raw == r"[.\src\service.py:1]" and checks[0].file_path == "src/service.py"
     assert accuracy == 2 / 7
     assert verify_citations("no citations", files) == ([], 1.0)
+
+
+def test_extract_claim_keeps_filenames_and_skips_headings():
+    prose = "- `src/service.py` imports `src/util.py` [src/service.py:1-9]\n### Excerpt [src/service.py:1-3]"
+    start = prose.index("[src/service.py:1-9]")
+    claim = extract_claim(prose, start, start + len("[src/service.py:1-9]"))
+    assert claim == "src/service.py` imports `src/util.py"
+    hstart = prose.index("[src/service.py:1-3]")
+    assert extract_claim(prose, hstart, hstart + len("[src/service.py:1-3]")) == ""
+
+
+def test_citation_support_scoring(workspace):
+    files = workspace.toolbox.files_by_path
+    scorer = TfidfSupportScorer(workspace.retriever.vector.local)
+    good = "- `parseInvoice` parses invoice text [service.py:3-5]"
+    checks, _ = verify_citations(good, files, support_scorer=scorer)
+    assert checks[0].supported is True and checks[0].support_score >= 0.35
+    assert "parseInvoice" in checks[0].claim
+
+    bad = "- `parseInvoice` parses invoice text [normalizer.py:1-2]"
+    checks, _ = verify_citations(bad, files, support_scorer=scorer)
+    assert checks[0].valid and checks[0].supported is False
+
+    heading = "### Implementation excerpt [service.py:3-5]"
+    checks, _ = verify_citations(heading, files, support_scorer=scorer)
+    assert checks[0].supported is None and checks[0].support_score is None
+    assert support_rate(checks) == 1.0
 
 
 def test_toolbox_and_workspace(workspace):

@@ -88,6 +88,9 @@ class CitationCheck(BaseModel):
     end_line: int
     valid: bool
     reason: str = ""
+    claim: str = ""
+    support_score: float | None = None
+    supported: bool | None = None
 
 
 class AgentStep(BaseModel):
@@ -110,6 +113,7 @@ class AgentAnswer(BaseModel):
     steps: list[AgentStep] = Field(default_factory=list)
     citations: list[CitationCheck] = Field(default_factory=list)
     citation_accuracy: float = 1.0
+    citation_support_rate: float = 1.0
     retrieved_chunks: list[RetrievalHit] = Field(default_factory=list)
     latency_ms: float = 0.0
 
