@@ -114,6 +114,36 @@ def test_web_allowed_root_blocks_external_paths(tmp_path):
     assert net_client.post("/api/repos/load", json={"source": str(outside)}).status_code == 403
 
 
+def test_demo_mode_locks_loading_and_config(tmp_path):
+    sample = tmp_path / "sample"
+    other = tmp_path / "other"
+    sample.mkdir()
+    other.mkdir()
+    (sample / "demo.py").write_text("def demo():\n    return 1\n", encoding="utf-8")
+    (other / "x.py").write_text("def x():\n    return 2\n", encoding="utf-8")
+
+    settings = _offline_settings(demo_mode=True)
+    app = create_app(default_repo=str(sample), settings=settings, allowed_root=tmp_path)
+    client = TestClient(app)
+
+    assert client.get("/api/health").json()["demo_mode"] is True
+    # The bundled sample may be reloaded; anything else is rejected,
+    # including other local paths and GitHub URLs.
+    assert client.post("/api/repos/load", json={"source": str(sample)}).status_code == 200
+    assert client.post("/api/repos/load", json={"source": str(other)}).status_code == 403
+    gh = client.post("/api/repos/load", json={"source": "https://github.com/Quick-hash/codelens"})
+    assert gh.status_code == 403
+    # LLM settings are frozen in demo mode.
+    cfg = client.post("/api/config", json={"api_key": "k", "base_url": "https://x", "model": "m"})
+    assert cfg.status_code == 403
+
+    # Demo mode without a preloaded sample repository is a startup error.
+    import pytest as _pytest
+
+    with _pytest.raises(ValueError, match="Demo mode requires"):
+        create_app(default_repo=None, settings=settings, allowed_root=tmp_path)
+
+
 def test_offline_overview_question_and_runtime_config():
     app = create_app(default_repo=REPO_ROOT, settings=_offline_settings())
     client = TestClient(app)
