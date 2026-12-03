@@ -10,9 +10,42 @@ from typing import Any
 
 from codelens.config import Settings
 from codelens.eval.dataset import CODELENS_EVAL_CASES, EvalCase
+from codelens.eval.external_datasets import EXTERNAL_DATASETS, PINNED_REVISIONS
 from codelens.workspace import CodeLensWorkspace
 
 MODES: tuple[str, ...] = ("bm25", "vector", "hybrid", "hybrid_graph")
+
+DATASETS: dict[str, tuple[EvalCase, ...]] = {
+    "codelens": CODELENS_EVAL_CASES,
+    **EXTERNAL_DATASETS,
+}
+
+
+def _matching_cases(
+    cases: tuple[EvalCase, ...], indexed_paths: set[str]
+) -> tuple[EvalCase, ...]:
+    return tuple(
+        c for c in cases if any(fp in indexed_paths for fp in c.expected_files)
+    )
+
+
+def select_dataset(
+    indexed_paths: set[str],
+    datasets: dict[str, tuple[EvalCase, ...]] | None = None,
+) -> tuple[str, tuple[EvalCase, ...]]:
+    """Pick the dataset whose expected files best match the indexed repo.
+
+    Scoring by matching-case count lets ``codelens eval <any-repo>`` choose
+    the right benchmark without configuration, and keeps external-repo
+    results honest: a dataset only wins when its ground-truth files are
+    actually present in the target repository.
+    """
+    best_name, best_cases = "", ()
+    for name, cases in (datasets or DATASETS).items():
+        matched = _matching_cases(cases, indexed_paths)
+        if len(matched) > len(best_cases):
+            best_name, best_cases = name, matched
+    return best_name, best_cases
 
 
 @dataclass
@@ -29,6 +62,7 @@ class ModeMetrics:
 @dataclass
 class EvalReport:
     repo_name: str
+    dataset: str
     file_count: int
     chunk_count: int
     edge_count: int
@@ -42,6 +76,8 @@ class EvalReport:
     def to_dict(self) -> dict[str, Any]:
         return {
             "repo_name": self.repo_name,
+            "dataset": self.dataset,
+            "pinned_revision": PINNED_REVISIONS.get(self.dataset),
             "file_count": self.file_count,
             "chunk_count": self.chunk_count,
             "edge_count": self.edge_count,
@@ -125,9 +161,16 @@ async def _evaluate_agent_citations(
 def run_evaluation(
     source: str | Path = ".",
     top_k: int = 5,
-    cases: tuple[EvalCase, ...] = CODELENS_EVAL_CASES,
+    cases: tuple[EvalCase, ...] | None = None,
+    dataset: str | None = None,
 ) -> EvalReport:
-    """Run all 4 retrieval ablations and offline agent citation verification."""
+    """Run all 4 retrieval ablations and offline agent citation verification.
+
+    Dataset resolution: explicit ``cases`` win (reported as ``custom``);
+    otherwise ``dataset`` names a registered set; otherwise the set whose
+    expected files best match the indexed repository is auto-selected
+    (CodeLens self-benchmark or an external-repo set such as requests).
+    """
     # Force deterministic offline settings so CI and local runs are 100% reproducible.
     offline_settings = Settings(api_key="", embedding_api_key="", embedding_model="")
     ws = CodeLensWorkspace.from_source(str(source), settings=offline_settings)
@@ -153,9 +196,15 @@ def run_evaluation(
 
     # Filter cases whose expected files exist in target repo (supports custom repos cleanly)
     indexed_paths = {f.file_path for f in ws.files}
-    active_cases = tuple(
-        c for c in cases if any(fp in indexed_paths for fp in c.expected_files)
-    )
+    if cases is not None:
+        dataset_name, active_cases = "custom", _matching_cases(cases, indexed_paths)
+    elif dataset is not None:
+        if dataset not in DATASETS:
+            raise ValueError(f"Unknown eval dataset: {dataset}")
+        dataset_name = dataset
+        active_cases = _matching_cases(DATASETS[dataset], indexed_paths)
+    else:
+        dataset_name, active_cases = select_dataset(indexed_paths)
     if not active_cases:
         raise ValueError("No evaluation cases match the indexed repository files.")
 
@@ -166,6 +215,7 @@ def run_evaluation(
 
     return EvalReport(
         repo_name=ws.summary.name,
+        dataset=dataset_name,
         file_count=ws.summary.file_count,
         chunk_count=ws.summary.chunk_count,
         edge_count=ws.summary.edge_count,
@@ -180,9 +230,17 @@ def run_evaluation(
 
 def format_markdown_report(report: EvalReport) -> str:
     """Format an EvalReport as a clean GitHub-flavored Markdown table."""
+    pinned = PINNED_REVISIONS.get(report.dataset)
+    dataset_line = f"- **Dataset**: `{report.dataset}`"
+    if pinned:
+        dataset_line += (
+            f" (pinned upstream revision `{pinned['sha'][:12]}`"
+            f" of {pinned['url']}, {pinned['date']})"
+        )
     lines = [
         f"### CodeLens Evaluation Benchmark (`{report.repo_name}`)",
         "",
+        dataset_line,
         (
             f"- **Indexed Corpus**: {report.file_count} files, "
             f"{report.chunk_count} AST/doc chunks, {report.edge_count} dependency edges"

@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 from codelens.cli import main as cli_main
 from codelens.config import Settings
 from codelens.eval.dataset import EvalCase
-from codelens.eval.runner import format_markdown_report, run_evaluation
+from codelens.eval.external_datasets import EXTERNAL_DATASETS, PINNED_REVISIONS
+from codelens.eval.runner import format_markdown_report, run_evaluation, select_dataset
 from codelens.web.app import create_app
 from codelens.workspace import CodeLensWorkspace
 
@@ -326,3 +327,30 @@ def test_eval_corpus_excludes_readme_and_is_stable_under_readme_edits(tmp_path):
     assert [m.recall_at_k for m in second.modes] == [m.recall_at_k for m in first.modes]
     assert [m.mrr_at_k for m in second.modes] == [m.mrr_at_k for m in first.modes]
     assert second.agent_citation_accuracy == first.agent_citation_accuracy
+
+
+def test_select_dataset_picks_best_matching_external_set():
+    flask_paths = {fp for c in EXTERNAL_DATASETS["flask"] for fp in c.expected_files}
+    name, cases = select_dataset(flask_paths)
+    assert name == "flask"
+    assert len(cases) == len(EXTERNAL_DATASETS["flask"])
+
+    requests_paths = {fp for c in EXTERNAL_DATASETS["requests"] for fp in c.expected_files}
+    name, cases = select_dataset(requests_paths)
+    assert name == "requests"
+    assert len(cases) == len(EXTERNAL_DATASETS["requests"])
+
+    name, cases = select_dataset({"unrelated/module.py"})
+    assert cases == ()
+
+
+def test_external_datasets_are_well_formed_and_pinned():
+    for name, cases in EXTERNAL_DATASETS.items():
+        assert name in PINNED_REVISIONS
+        assert len(PINNED_REVISIONS[name]["sha"]) == 40
+        ids = [c.case_id for c in cases]
+        assert len(ids) == len(set(ids)), f"duplicate case ids in {name}"
+        assert len(cases) >= 15
+        for case in cases:
+            assert case.expected_files
+            assert all(fp.endswith(".py") for fp in case.expected_files)
