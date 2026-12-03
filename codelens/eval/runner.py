@@ -132,6 +132,25 @@ def run_evaluation(
     offline_settings = Settings(api_key="", embedding_api_key="", embedding_model="")
     ws = CodeLensWorkspace.from_source(str(source), settings=offline_settings)
 
+    # Exclude README files from the benchmark corpus: the README publishes
+    # these benchmark numbers, so indexing it would make the results
+    # self-referential — every README edit would shift the measured rankings
+    # and the published table would stop reproducing.
+    bench_files = [
+        f for f in ws.files
+        if not Path(f.file_path).name.lower().startswith("readme")
+    ]
+    if len(bench_files) != len(ws.files):
+        kept = {f.file_path for f in bench_files}
+        bench_chunks = [c for c in ws.chunks if c.file_path in kept]
+        summary = ws.summary.model_copy(update={
+            "file_count": len(bench_files),
+            "chunk_count": len(bench_chunks),
+        })
+        ws = CodeLensWorkspace.from_records(
+            summary, bench_files, bench_chunks, offline_settings
+        )
+
     # Filter cases whose expected files exist in target repo (supports custom repos cleanly)
     indexed_paths = {f.file_path for f in ws.files}
     active_cases = tuple(

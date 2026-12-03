@@ -1,6 +1,6 @@
 # CodeLens
 
-**AST-Powered Hybrid RAG & Citation-Verified Codebase Analysis Agent**
+**AST-Powered Hybrid RAG & Citation-Checked Codebase Analysis Agent**
 
 [English](README.md) | [简体中文](README_CN.md)
 
@@ -10,7 +10,7 @@
 ![Zero-Key Mode](https://img.shields.io/badge/Mode-OpenAI%20API%20%2B%20Offline%20Grounded-38BDF8)
 ![License](https://img.shields.io/badge/License-MIT-34D399)
 
-**CodeLens** is a zero-black-box, pure-Python **Codebase Learning & Analysis Studio**. Point it at any local repository or HTTPS GitHub URL and it generates a **4-stage Guided Reading Roadmap**, detects the **Tech Stack & Engineering Knowledge Points**, opens an **Embedded Source Reader** with AST symbol outlines and 1-click function walkthroughs, visualizes a clean **Layered Architecture View**, exports **Markdown Study Notes**, and powers a multi-step **Hybrid + Graph RAG AI Tutor** whose `[file:start-end]` citations are strictly verified against real indexed source lines.
+**CodeLens** is a zero-black-box, pure-Python **Codebase Learning & Analysis Studio**. Point it at any local repository or HTTPS GitHub URL and it generates a **4-stage Guided Reading Roadmap**, detects the **Tech Stack & Engineering Knowledge Points**, opens an **Embedded Source Reader** with AST symbol outlines and 1-click function walkthroughs, visualizes a clean **Layered Architecture View**, exports **Markdown Study Notes**, and powers a multi-step **Hybrid + Graph RAG AI Tutor** whose `[file:start-end]` citations are machine-checked against the indexed source (file existence and line-range bounds).
 
 > **Runs out of the box without an API key**: CodeLens supports any OpenAI-compatible LLM & Embedding endpoint (DeepSeek, SiliconFlow, OpenAI, etc. — configurable live in the topbar `⚙ API` modal) **and** ships with a built-in zero-dependency local vector embedder + offline grounded learning & walkthrough mode.
 
@@ -56,7 +56,7 @@ flowchart LR
   - Code-aware tokenizer (`camelCase`, `snake_case`, path segments, and CJK bigrams) + weighted **BM25**
   - OpenAI-compatible `/embeddings` client with automatic fallback to a deterministic 512-dim blake2b hashed token/3-gram **Local TF-IDF Vector Index**
   - **Reciprocal Rank Fusion (RRF)** + **1-hop dependency graph neighbor boosting**
-- **Multi-Step Tool-Calling AI Tutor & Anti-Hallucination Verifier**:
+- **Multi-Step Tool-Calling AI Tutor & Citation Verifier**:
   - Bounded agent loop (`max_agent_steps`) with 5 sandboxed tools streamed over FastAPI **Server-Sent Events (SSE)**, plus live in-UI `⚙ API` configuration
   - `verify_citations` strips fenced code blocks and verifies every `[path:start-end]` citation against actual indexed file paths and line counts
 - **Reproducible 4-Way Ablation Benchmark**: Built-in `codelens eval` runs 32 cross-file & symbol queries across `bm25`, `vector`, `hybrid`, and `hybrid_graph` modes.
@@ -65,17 +65,18 @@ flowchart LR
 
 ## Ablation Evaluation Benchmark
 
-Reproduce locally with `codelens eval . --top-k 5` (deterministic offline mode on this repository: 33 indexed files, 224 AST/doc chunks, 72 dependency edges, 32 cross-file & symbol queries):
+Reproduce locally with `codelens eval . --top-k 5` (deterministic offline mode on this repository: 31 benchmark files, 210 AST/doc chunks, 73 dependency edges, 32 cross-file & symbol queries; README files are excluded from the benchmark corpus so the published table cannot shift its own measurements):
 
 | Retrieval Strategy | Recall@5 | HitRate@5 | MRR@5 | Avg Latency (ms) |
 |---|---:|---:|---:|---:|
-| BM25 Only (Code Tokenizer) | 53.6% | 59.4% | 0.384 | 0.54 |
-| Vector Only (Local Hash TF-IDF) | 61.5% | 75.0% | 0.542 | 8.31 |
-| Hybrid (BM25 + Vector RRF) | 66.1% | 78.1% | 0.539 | 8.56 |
-| **Hybrid + Graph (RRF + 1-hop Boost)** | **79.2%** | **87.5%** | **0.584** | **8.69** |
+| BM25 Only (Code Tokenizer) | 68.8% | 81.2% | 0.536 | 0.61 |
+| Vector Only (Local Hash TF-IDF) | 62.5% | 78.1% | 0.578 | 7.35 |
+| Hybrid (BM25 + Vector RRF) | 68.8% | 84.4% | 0.643 | 8.99 |
+| **Hybrid + Graph (RRF + 1-hop Boost)** | **83.3%** | **93.8%** | **0.630** | **8.77** |
 
-- **End-to-End Citation Verification**: **100.0%** verified across all 32 benchmark queries (checks indexed file existence and line-range bounds; avg 8.97 verified citations/answer, avg 9.77 ms latency in offline grounded mode).
-- **Takeaway**: Each layer yields a clear monotonic gain—RRF fusion lifts `Recall@5` from `53.6%`/`61.5%` to `66.1%`, and adding **1-hop AST dependency graph expansion** further raises `Recall@5` to **`79.2%` (+17.7~25.6 pp over single baselines)** and `MRR@5` to **`0.584`** with negligible latency overhead.
+- **End-to-End Citation Resolution**: **100.0%** of emitted citations resolve to real indexed lines across all 32 benchmark queries (file-existence and line-range checks; avg 9.34 citations/answer, avg latency 9.49 ms in offline grounded mode on the test machine).
+- **Takeaway**: RRF fusion mainly improves ranking quality — `MRR@5` rises from `0.536`/`0.578` to `0.643` and `HitRate@5` to `84.4%` at BM25-level recall. Adding **1-hop AST dependency graph expansion** then lifts `Recall@5` to **`83.3%` (+14.5 pp over hybrid; +14.5~20.8 pp over single baselines)** and `HitRate@5` to **`93.8%`**, with a small `MRR@5` cost (`0.643` → `0.630`): graph expansion recovers additional relevant files while roughly preserving first-hit rank, at negligible latency overhead.
+- **Verification scope**: citation checking confirms each `[path:start-end]` reference resolves to real indexed source lines (the file exists and the range is in bounds). It does not yet judge whether the cited lines semantically support the claim; semantic-support checking is future work.
 
 ---
 
