@@ -37,7 +37,7 @@ flowchart LR
     Graph --> Hybrid["Hybrid + Graph Retriever (RRF Fusion + 1-hop Boost)"]
     Index --> Hybrid
     Hybrid --> Agent["Multi-Step Agent (Tool Calling + Step Budget + SSE)"]
-    Agent --> Verifier["Citation Verifier (Validates [path:start-end] Line Bounds)"]
+    Agent --> Verifier["Citation Verifier (Line Bounds + Claim Support Score)"]
     Verifier --> UI["FastAPI Embedded Dark Console & CLI"]
     Hybrid --> Eval["Ablation Eval Suite (Recall@5 / MRR@5 / Citation Rate)"]
 ```
@@ -58,25 +58,26 @@ flowchart LR
   - **Reciprocal Rank Fusion (RRF)** + **1-hop dependency graph neighbor boosting**
 - **Multi-Step Tool-Calling AI Tutor & Citation Verifier**:
   - Bounded agent loop (`max_agent_steps`) with 5 sandboxed tools streamed over FastAPI **Server-Sent Events (SSE)**, plus live in-UI `⚙ API` configuration
-  - `verify_citations` strips fenced code blocks and verifies every `[path:start-end]` citation against actual indexed file paths and line counts
+  - `verify_citations` strips fenced code blocks and verifies every `[path:start-end]` citation against actual indexed file paths and line counts, then scores whether the claim sentence is lexically supported by the cited lines (IDF-weighted discriminative-token coverage, calibrated threshold) and flags unsupported citations
 - **Reproducible 4-Way Ablation Benchmark**: Built-in `codelens eval` runs 32 cross-file & symbol queries across `bm25`, `vector`, `hybrid`, and `hybrid_graph` modes, plus pinned external-repo datasets (requests, Flask) that auto-select by ground-truth file matching to measure cross-repository generalization.
 
 ---
 
 ## Ablation Evaluation Benchmark
 
-Reproduce locally with `codelens eval . --top-k 5` (deterministic offline mode on this repository: 32 benchmark files, 215 AST/doc chunks, 76 dependency edges, 32 cross-file & symbol queries; README files are excluded from the benchmark corpus so the published table cannot shift its own measurements):
+Reproduce locally with `codelens eval . --top-k 5` (deterministic offline mode on this repository: 32 benchmark files, 223 AST/doc chunks, 78 dependency edges, 32 cross-file & symbol queries; README files are excluded from the benchmark corpus so the published table cannot shift its own measurements):
 
 | Retrieval Strategy | Recall@5 | HitRate@5 | MRR@5 | Avg Latency (ms) |
 |---|---:|---:|---:|---:|
-| BM25 Only (Code Tokenizer) | 60.9% | 71.9% | 0.475 | 0.64 |
-| Vector Only (Local Hash TF-IDF) | 62.5% | 78.1% | 0.573 | 7.63 |
-| Hybrid (BM25 + Vector RRF) | 68.8% | 84.4% | 0.589 | 8.00 |
-| **Hybrid + Graph (RRF + 1-hop Boost)** | **81.8%** | **93.8%** | **0.585** | **8.87** |
+| BM25 Only (Code Tokenizer) | 60.9% | 71.9% | 0.480 | 0.68 |
+| Vector Only (Local Hash TF-IDF) | 64.1% | 78.1% | 0.558 | 7.60 |
+| Hybrid (BM25 + Vector RRF) | 68.8% | 84.4% | 0.589 | 8.78 |
+| **Hybrid + Graph (RRF + 1-hop Boost)** | **80.7%** | **93.8%** | **0.571** | **8.22** |
 
-- **End-to-End Citation Resolution**: **100.0%** of emitted citations resolve to real indexed lines across all 32 benchmark queries (file-existence and line-range checks; avg 9.31 citations/answer, avg latency 9.92 ms in offline grounded mode on the test machine).
-- **Takeaway**: RRF fusion lifts `Recall@5` from `60.9%`/`62.5%` to `68.8%` and `MRR@5` to `0.589`. Adding **1-hop AST dependency graph expansion** then raises `Recall@5` to **`81.8%` (+13.0 pp over hybrid; +19.3~20.9 pp over single baselines)** and `HitRate@5` to **`93.8%`**, with `MRR@5` essentially flat (`0.585`): graph expansion recovers additional relevant files while roughly preserving first-hit rank, at negligible latency overhead.
-- **Verification scope**: citation checking confirms each `[path:start-end]` reference resolves to real indexed source lines (the file exists and the range is in bounds). It does not yet judge whether the cited lines semantically support the claim; semantic-support checking is future work.
+- **End-to-End Citation Resolution**: **100.0%** of emitted citations resolve to real indexed lines across all 32 benchmark queries (file-existence and line-range checks; avg 9.47 citations/answer, avg latency 18.48 ms in offline grounded mode on the test machine).
+- **Citation Support Check** (threshold 0.35): **93.0%** of assessed genuine citations are judged supported by their cited lines; **47.4%** of cross-case mismatched citations (claim re-scored against a different file's lines) are flagged as unsupported.
+- **Takeaway**: RRF fusion lifts `Recall@5` from `60.9%`/`64.1%` to `68.8%` and `MRR@5` to `0.589`. Adding **1-hop AST dependency graph expansion** then raises `Recall@5` to **`80.7%` (+11.9 pp over hybrid; +16.6~19.8 pp over single baselines)** and `HitRate@5` to **`93.8%`**, with `MRR@5` essentially flat (`0.571`): graph expansion recovers additional relevant files while roughly preserving first-hit rank, at negligible latency overhead.
+- **Verification scope**: citation checking has two layers — resolution (the file exists and the range is in bounds) and support (IDF-weighted coverage of the claim's discriminative code tokens by the cited lines, threshold calibrated on 623 genuine vs. 623 mismatched citations across the three datasets). Support scoring is a lexical-semantic proxy, not an entailment proof: it flags citations pointing at unrelated code, but a claim can still be wrong while sharing vocabulary with its citation. LLM-judged entailment checking is future work.
 
 ---
 
@@ -109,7 +110,7 @@ codelens eval flask --top-k 5
 | Hybrid (BM25 + Vector RRF) | 85.0% | 90.0% | 0.633 | 39.62 |
 | **Hybrid + Graph (RRF + 1-hop Boost)** | **90.0%** | **90.0%** | **0.478** | **38.07** |
 
-- **Citation resolution**: **100.0%** on both repositories (avg 12.6 / 12.05 citations per answer, offline grounded mode).
+- **Citation resolution & support**: resolution **100.0%** on both repositories (avg 12.6 / 12.05 citations per answer, offline grounded mode); support check passes **94.9%** (requests) / **90.1%** (flask) of genuine citations and flags **34.2%** / **44.8%** of cross-case mismatched citations.
 - **Takeaway (honest)**: symbol-heavy code queries are lexically friendly, so BM25 alone is strong externally (92.5% / 90.0% Recall@5). The local hash TF-IDF vector is the weak leg (55.0% / 65.0%) and pulls RRF fusion below BM25 on MRR. 1-hop graph expansion consistently lifts recall (82.5%→100.0% on requests; 85.0%→90.0% on flask) but costs MRR on hub-dense graphs like Flask's (0.633→0.478), where high-degree hubs inject many neighbors into the top ranks. Replacing the hash vector with semantic embeddings is the next lever.
 
 ---

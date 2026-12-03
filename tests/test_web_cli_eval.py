@@ -274,8 +274,11 @@ def test_eval_runner_and_cli(capsys):
     assert report.agent_cases >= 30
     assert len(report.modes) == 4
     assert report.agent_citation_accuracy == 1.0
+    assert report.agent_support_rate >= 0.85
+    assert 0.0 <= report.agent_mismatch_flag_rate <= 1.0
     md = format_markdown_report(report)
     assert "Hybrid + Graph" in md
+    assert "Citation Support Check" in md
 
     assert cli_main(["index", REPO_ROOT, "--json"]) == 0
     out = capsys.readouterr().out

@@ -68,6 +68,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Fail if verified citation accuracy is below threshold",
     )
+    p_eval.add_argument(
+        "--min-support-rate",
+        type=float,
+        default=None,
+        help="Fail if genuine citation support rate is below threshold",
+    )
     p_eval.add_argument("--quiet", action="store_true", help="Print compact summary only")
 
     return parser
@@ -136,7 +142,9 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"eval ok: {report.agent_cases} cases | "
                 f"hybrid_graph Recall@{report.top_k}={best.recall_at_k * 100:.1f}% "
-                f"MRR={best.mrr_at_k:.3f} | citations={report.agent_citation_accuracy * 100:.1f}%"
+                f"MRR={best.mrr_at_k:.3f} | citations={report.agent_citation_accuracy * 100:.1f}% "
+                f"| support={report.agent_support_rate * 100:.1f}% "
+                f"mismatch-flag={report.agent_mismatch_flag_rate * 100:.1f}%"
             )
         else:
             print(format_markdown_report(report))
@@ -152,6 +160,15 @@ def main(argv: list[str] | None = None) -> int:
         ):
             print(
                 f"Eval gate failed: citation_accuracy={report.agent_citation_accuracy:.4f} < {args.min_citation_accuracy:.4f}",
+                file=sys.stderr,
+            )
+            return 2
+        if (
+            args.min_support_rate is not None
+            and report.agent_support_rate < args.min_support_rate
+        ):
+            print(
+                f"Eval gate failed: support_rate={report.agent_support_rate:.4f} < {args.min_support_rate:.4f}",
                 file=sys.stderr,
             )
             return 2
