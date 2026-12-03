@@ -1,4 +1,5 @@
-"""Hashed TF-IDF embeddings and optional OpenAI-compatible vectors."""
+"""Vector embeddings: hashed TF-IDF, optional local semantic (fastembed),
+and optional OpenAI-compatible remote vectors."""
 import hashlib
 import math
 from collections import Counter
@@ -56,6 +57,35 @@ class LocalVectorEmbedder:
         return [self.embed_query(text) for text in texts]
 
 
+class FastEmbedEmbedder:
+    """Local semantic embeddings via fastembed (ONNX runtime).
+
+    Optional dependency (``pip install codelens[embeddings]``). Unlike the
+    hashed TF-IDF embedder, vectors encode meaning learned from large
+    corpora, so paraphrased queries match code that shares no keywords.
+    Queries use the model's retrieval-specific encoding (e.g. the BGE
+    instruction prefix) via ``query_embed``.
+    """
+
+    def __init__(self, model_name: str):
+        from fastembed import TextEmbedding
+
+        self.model_name = model_name
+        # Single-threaded inference with small batches keeps memory bounded
+        # on small machines (ONNX arenas grow with batch size).
+        self._model = TextEmbedding(model_name, threads=1)
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        return [
+            _normalize([float(x) for x in vector])
+            for vector in self._model.embed(texts, batch_size=32)
+        ]
+
+    def embed_query(self, query: str) -> list[float]:
+        vector = next(iter(self._model.query_embed([query])))
+        return _normalize([float(x) for x in vector])
+
+
 class VectorIndex:
     def __init__(self, chunks: list[CodeChunk], settings: Settings | None = None):
         self.chunks = chunks
@@ -64,9 +94,28 @@ class VectorIndex:
         self.local = LocalVectorEmbedder()
         self.local.fit(texts)
         self.local_vectors = self.local.embed(texts)
+        self.semantic: FastEmbedEmbedder | None = None
+        self.semantic_vectors: list[list[float]] | None = None
+        if chunks and self.settings.local_embedding_model:
+            try:
+                self.semantic = FastEmbedEmbedder(self.settings.local_embedding_model)
+                self.semantic_vectors = self.semantic.embed(texts)
+            except Exception:
+                # Missing optional dependency or model load failure must
+                # never break indexing: fall back to hashed TF-IDF.
+                self.semantic = None
+                self.semantic_vectors = None
         self.remote_vectors = None
         if chunks and self.settings.remote_embedding_enabled:
             self.remote_vectors = self._remote(texts)
+
+    @property
+    def backend(self) -> str:
+        if self.remote_vectors:
+            return "remote"
+        if self.semantic_vectors:
+            return f"semantic:{self.settings.local_embedding_model}"
+        return "hash-tfidf"
 
     def _remote(self, texts):
         import httpx
@@ -102,6 +151,8 @@ class VectorIndex:
         result = self._remote([query]) if remote else None
         if remote and result and len(result[0]) == len(remote[0]):
             vectors, needle = remote, result[0]
+        elif self.semantic_vectors and self.semantic is not None:
+            vectors, needle = self.semantic_vectors, self.semantic.embed_query(query)
         else:
             vectors, needle = self.local_vectors, self.local.embed_query(query)
         scores = [(c, sum(a * b for a, b in zip(v, needle))) for c, v in zip(self.chunks, vectors)]

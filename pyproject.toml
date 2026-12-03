@@ -23,6 +23,9 @@ dependencies = [
 dev = [
     "pytest>=8.0.0",
 ]
+embeddings = [
+    "fastembed>=0.4.0",
+]
 
 [project.scripts]
 codelens = "codelens.cli:main"

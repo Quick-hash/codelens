@@ -61,6 +61,38 @@ def test_local_vectors(workspace):
     assert 0 < hits[0][1] <= 1.00000001
 
 
+def test_semantic_backend_selection_and_fallback(workspace, monkeypatch):
+    import codelens.indexing.embeddings as embeddings
+
+    class StubEmbedder:
+        def __init__(self, model_name):
+            self.model_name = model_name
+
+        def embed(self, texts):
+            return [[1.0, 0.0] if "invoice" in t.lower() else [0.0, 1.0] for t in texts]
+
+        def embed_query(self, query):
+            return [1.0, 0.0]
+
+    monkeypatch.setattr(embeddings, "FastEmbedEmbedder", StubEmbedder)
+    index = VectorIndex(workspace.chunks, Settings(local_embedding_model="stub-model"))
+    assert index.backend == "semantic:stub-model"
+    hits = index.search("invoice")
+    assert hits and hits[0][0].file_path == "service.py"
+    assert any(c.symbol_name == "parseInvoice" for c, _ in hits)
+
+    class BrokenEmbedder:
+        def __init__(self, model_name):
+            raise RuntimeError("model unavailable")
+
+    monkeypatch.setattr(embeddings, "FastEmbedEmbedder", BrokenEmbedder)
+    fallback = VectorIndex(workspace.chunks, Settings(local_embedding_model="stub-model"))
+    assert fallback.backend == "hash-tfidf"
+    assert fallback.search("parseInvoice 发票")
+
+    assert VectorIndex(workspace.chunks).backend == "hash-tfidf"
+
+
 @pytest.mark.parametrize("failure", ["none", "index", "query"])
 def test_remote_vectors(workspace, monkeypatch, failure):
     client = httpx.Client

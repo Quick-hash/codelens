@@ -26,6 +26,7 @@ class Settings:
     request_timeout: float = 45.0
     allowed_root: Path | None = None
     demo_mode: bool = False
+    local_embedding_model: str = ""
 
     @property
     def llm_enabled(self) -> bool:
@@ -67,4 +68,5 @@ def load_settings(env_file: str | Path | None = None) -> Settings:
         request_timeout=float(os.getenv("CODELENS_REQUEST_TIMEOUT", "45.0")),
         allowed_root=Path(raw_allowed).expanduser().resolve() if raw_allowed else None,
         demo_mode=os.getenv("CODELENS_DEMO_MODE", "").strip().lower() in {"1", "true", "yes"},
+        local_embedding_model=os.getenv("CODELENS_LOCAL_EMBEDDING_MODEL", "").strip(),
     )
