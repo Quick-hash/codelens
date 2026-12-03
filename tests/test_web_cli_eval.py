@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from codelens.cli import main as cli_main
 from codelens.config import Settings
+from codelens.eval.dataset import EvalCase
 from codelens.eval.runner import format_markdown_report, run_evaluation
 from codelens.web.app import create_app
 from codelens.workspace import CodeLensWorkspace
@@ -290,3 +291,38 @@ def test_eval_runner_and_cli(capsys):
     assert "eval ok:" in eval_out
 
     assert cli_main(["eval", REPO_ROOT, "--quiet", "--min-recall", "0.999"]) == 2
+
+
+def test_eval_corpus_excludes_readme_and_is_stable_under_readme_edits(tmp_path):
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "core.py").write_text(
+        '"""Core helpers."""\n\n\ndef compute_widget_score(values):\n'
+        '    """Compute the widget score for a list of values."""\n'
+        "    return sum(values) / max(1, len(values))\n",
+        encoding="utf-8",
+    )
+    readme = tmp_path / "README.md"
+    readme.write_text("# Demo\n\nBenchmark table placeholder.\n", encoding="utf-8")
+
+    cases = (
+        EvalCase(
+            "t1",
+            "How does compute_widget_score calculate the widget score?",
+            ("pkg/core.py",),
+            "test",
+        ),
+    )
+    first = run_evaluation(source=tmp_path, top_k=5, cases=cases)
+    # README.md is published benchmark output, not benchmark corpus.
+    assert first.file_count == 2
+
+    readme.write_text(
+        "# Demo\n\nCompletely rewritten benchmark narrative with new numbers 0.123 0.456.\n",
+        encoding="utf-8",
+    )
+    second = run_evaluation(source=tmp_path, top_k=5, cases=cases)
+    assert [m.recall_at_k for m in second.modes] == [m.recall_at_k for m in first.modes]
+    assert [m.mrr_at_k for m in second.modes] == [m.mrr_at_k for m in first.modes]
+    assert second.agent_citation_accuracy == first.agent_citation_accuracy

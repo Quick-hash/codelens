@@ -22,14 +22,21 @@ class CodeLensWorkspace:
     agent: CodeLensAgent
 
     @classmethod
-    def from_source(cls, source: str, settings: Settings | None = None) -> "CodeLensWorkspace":
+    def from_records(cls, summary: RepoSummary, files: list[FileRecord],
+                     chunks: list[CodeChunk],
+                     settings: Settings | None = None) -> "CodeLensWorkspace":
         settings = settings or load_settings()
-        summary, files, chunks = load_repository(source, settings.cache_dir)
         graph = DependencyGraph(files)
         summary.edge_count = len(graph.to_data().edges)
         retriever = HybridRetriever(chunks, graph, settings)
         toolbox = RepoToolbox(summary, files, chunks, graph, retriever)
         return cls(summary, files, chunks, graph, retriever, toolbox, CodeLensAgent(toolbox, settings))
+
+    @classmethod
+    def from_source(cls, source: str, settings: Settings | None = None) -> "CodeLensWorkspace":
+        settings = settings or load_settings()
+        summary, files, chunks = load_repository(source, settings.cache_dir)
+        return cls.from_records(summary, files, chunks, settings)
 
     def get_file(self, file_path: str) -> FileRecord | None:
         return self.toolbox.get_file(file_path)
